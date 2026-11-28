@@ -5,7 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.util.Log
+import com.ham78.app.util.AppLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,12 +42,12 @@ class NetworkMonitor(private val context: Context) {
     fun start() {
         callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                Log.d(TAG, "Network available")
+                AppLog.d(TAG, "Network available")
                 _networkAvailable.value = true
             }
 
             override fun onLost(network: Network) {
-                Log.d(TAG, "Network lost")
+                AppLog.d(TAG, "Network lost")
                 _networkAvailable.value = false
             }
         }
@@ -59,7 +59,7 @@ class NetworkMonitor(private val context: Context) {
         try {
             connectivityManager.registerNetworkCallback(request, callback!!)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to register network callback", e)
+            AppLog.e(TAG, "Failed to register network callback", e)
         }
     }
 

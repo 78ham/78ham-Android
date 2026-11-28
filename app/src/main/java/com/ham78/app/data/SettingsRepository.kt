@@ -2,14 +2,16 @@ package com.ham78.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Log
+import com.ham78.app.util.AppLog
 import android.view.KeyEvent
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,22 +49,31 @@ class SettingsRepository(context: Context) {
         synchronized(SettingsRepository::class.java) {
             if (!globalFlowInitialized) {
                 globalFlowInitialized = true
-                GlobalScope.launch(Dispatchers.IO) {
-                    try {
-                        val loaded = readSettingsFromDisk()
-                        // 异步读盘期间用户可能已保存过设置（读前 flow 还是默认值）：
-                        // 已被覆盖就不回写磁盘旧值，否则刚保存的设置会被"回退"
-                        synchronized(SettingsRepository::class.java) {
-                            if (_sharedSettings.value == UserSettings.DEFAULT) {
-                                _sharedSettings.value = loaded
+                // 用有作用域的 IO 调度器代替 GlobalScope：可追踪、不会在进程内
+                // 变成无法取消的孤儿任务；SupervisorJob 保证一次失败不影响其他加载。
+                loaderScope.launch {
+                    var attempt = 0
+                    while (true) {
+                        try {
+                            val loaded = readSettingsFromDisk()
+                            // 异步读盘期间用户可能已保存过设置（读前 flow 还是默认值）：
+                            // 已被覆盖就不回写磁盘旧值，否则刚保存的设置会被"回退"
+                            synchronized(SettingsRepository::class.java) {
+                                if (_sharedSettings.value == UserSettings.DEFAULT) {
+                                    _sharedSettings.value = loaded
+                                }
                             }
+                            break
+                        } catch (e: Exception) {
+                            attempt++
+                            AppLog.e("SettingsRepository", "Failed to read settings from disk (attempt $attempt)", e)
+                            if (attempt >= MAX_READ_ATTEMPTS) break
+                            delay(500L * attempt)
                         }
-                    } catch (e: Exception) {
-                        Log.e("SettingsRepository", "Failed to read settings from disk", e)
-                    } finally {
-                        // 读失败也放行等待者（BootReceiver 自动连接等），否则永远等不到
-                        _ready.value = true
                     }
+                    // 读成功或重试耗尽都放行等待者（BootReceiver 自动连接等），
+                    // 否则永远等不到 ready。失败的实例下次启动会重新读盘。
+                    _ready.value = true
                 }
             }
         }
@@ -235,6 +246,11 @@ class SettingsRepository(context: Context) {
         private const val KEY_SERVERS = "servers"
         private const val KEY_ROGER_BEEP = "roger_beep"
         private const val KEY_SCHEDULES = "broadcast_schedules"
+
+        /** 磁盘读取失败时的最大重试次数（加密 prefs 偶发解密失败时可恢复） */
+        private const val MAX_READ_ATTEMPTS = 3
+
+        private val loaderScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         // 所有 SettingsRepository 实例共享的设置流
         private val _sharedSettings = MutableStateFlow(UserSettings.DEFAULT)

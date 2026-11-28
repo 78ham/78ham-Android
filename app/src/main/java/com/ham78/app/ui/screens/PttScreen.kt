@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import com.ham78.app.ui.CarrierRipples
+import com.ham78.app.ui.EnvelopeBars
 import com.ham78.app.ui.holdToTalk
 import com.ham78.app.ui.rememberPulseScale
 import androidx.compose.foundation.layout.Box
@@ -421,38 +423,50 @@ private fun RoundPttButton(
     Box(
         modifier = Modifier
             .size(104.dp)
-            .scale(if (isTransmitting) pulseScale else 1f)
-            .shadow(
-                elevation = if (isConnected) 10.dp else 2.dp,
-                shape = CircleShape,
-                ambientColor = if (isTransmitting) PttTransmitting else BrandPurple,
-                spotColor = if (isTransmitting) PttTransmitting else BrandPurple
-            )
-            .clip(CircleShape)
-            .background(
-                when {
-                    isTransmitting -> PttTransmitting
-                    isConnected -> BrandPurple
-                    else -> Disconnected
-                }
-            )
-            .holdToTalk(isConnected, haptic, onPress, onRelease),
+            .scale(if (isTransmitting) pulseScale else 1f),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                if (isConnected) Icons.Filled.Mic else Icons.Filled.MicOff,
-                contentDescription = null,
-                tint = TextOnPrimary,
-                modifier = Modifier.size(28.dp)
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = label,
-                color = TextOnPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
-            )
+        // 载波辐射画在圆按钮外层，才能扩散到按钮轮廓之外
+        CarrierRipples(
+            transmitting = isTransmitting && isConnected,
+            color = PttTransmitting,
+            modifier = Modifier.size(104.dp)
+        )
+        Box(
+            modifier = Modifier
+                .size(104.dp)
+                .shadow(
+                    elevation = if (isConnected) 10.dp else 2.dp,
+                    shape = CircleShape,
+                    ambientColor = if (isTransmitting) PttTransmitting else BrandPurple,
+                    spotColor = if (isTransmitting) PttTransmitting else BrandPurple
+                )
+                .clip(CircleShape)
+                .background(
+                    when {
+                        isTransmitting -> PttTransmitting
+                        isConnected -> BrandPurple
+                        else -> Disconnected
+                    }
+                )
+                .holdToTalk(isConnected, haptic, onPress, onRelease),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    if (isConnected) Icons.Filled.Mic else Icons.Filled.MicOff,
+                    contentDescription = null,
+                    tint = TextOnPrimary,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = label,
+                    color = TextOnPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }
@@ -569,7 +583,16 @@ fun MessageBubble(
             when (message.type) {
                 MessageStore.MessageType.VOICE -> {
                     val seconds = message.voiceDurationMs / 1000f
-                    val barWidth = (96 + seconds * 16f).coerceIn(96f, 240f).dp
+                    // 14 根包络柱 + 时长 + 编码，96dp 塞不下，起点抬到 156dp；
+                    // 仍远窄于气泡上限 280dp，不改变消息流的观感
+                    val barWidth = (156 + seconds * 16f).coerceIn(156f, 250f).dp
+                    // 包络只在首帧算一次：60 秒 PCM 扫一遍约 1ms，
+                    // 每帧重算会拖慢滚动。剪辑被 LRU 淘汰时退回固定形状。
+                    val envelope = remember(message.voiceClipId) {
+                        if (!isPlayableVoice) null
+                        else com.ham78.app.audio.VoiceClipStore.get(message.voiceClipId)
+                            ?.let { com.ham78.app.audio.VoiceClipStore.envelopeOf(it, 14) }
+                    }
                     Row(
                         modifier = Modifier.width(barWidth),
                         verticalAlignment = Alignment.CenterVertically
@@ -581,9 +604,10 @@ fun MessageBubble(
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        VoiceWaveformBars(
-                            isPlaying = isPlayingThisVoice,
-                            color = if (message.isSelf) TextOnPrimary else BrandPurple
+                        EnvelopeBars(
+                            bars = envelope ?: emptyList(),
+                            color = if (message.isSelf) TextOnPrimary else BrandPurple,
+                            height = 18.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(

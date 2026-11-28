@@ -200,7 +200,8 @@ fun ChannelScreen(
                             onStopListen = { onStopListen(conn.serverId) },
                             onRefresh = { onRefresh(conn.serverId) },
                             onTuned = onTuned,
-                            liveSpeakers = liveSpeakers.filter { it.serverId == conn.serverId }
+                            liveSpeakers = liveSpeakers.filter { it.serverId == conn.serverId },
+                            onOpenGroup = onOpenGroup
                         )
                     }
 
@@ -223,7 +224,8 @@ private fun ServerChannelSection(
     onStopListen: () -> Unit = {},
     onRefresh: () -> Unit,
     onTuned: () -> Unit = {},
-    liveSpeakers: List<LiveSpeaker> = emptyList()
+    liveSpeakers: List<LiveSpeaker> = emptyList(),
+    onOpenGroup: (ServerConnection) -> Unit = {}
 ) {
     // 默认收起；选中房间所在的服务器组自动展开，展示"当前"标记
     var expanded by rememberSaveable(connection.serverId) { mutableStateOf(false) }

@@ -1,12 +1,13 @@
 package com.ham78.app.network
 
-import android.util.Log
+import com.ham78.app.util.AppLog
 import com.ham78.app.data.ServerConfig
 import com.ham78.app.audio.AudioManager
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,7 +25,10 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
 
         /** 同一发送者位置包入库的最小间隔（毫秒）：防止坐标刷屏 */
         private const val LOC_THROTTLE_MS = 60_000L
-        private val timestampFormat = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+
+        /** 单段语音会话 PCM 上限：8kHz/16bit ≈ 16KB/秒，60 秒 ≈ 960KB。
+         *  连续讲话不设上限时，30 分钟能占近 30MB，多服务器并发直接 OOM。 */
+        private const val MAX_SESSION_PCM_BYTES = 16_000 * 60
     }
 
     private val _transmittingState = MutableStateFlow(false)
@@ -57,6 +61,17 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
     private val connectionStates = java.util.concurrent.ConcurrentHashMap<String, ServerConnection>()
     private val connectMutexes = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
 
+    /** 一段已结束语音会话的快照：在 voiceLock 内产出，回调一律在锁外执行 */
+    private class VoiceFlush(
+        val callsign: String,
+        val ssid: Int,
+        val devModel: Int,
+        val dmrId: Int,
+        val opus: Boolean,
+        val mdcLabel: String,
+        val pcm: ByteArray
+    )
+
     // 当前音频编码，新连接与已有连接共用
     @Volatile
     private var currentCodec = com.ham78.app.data.AudioCodec.G711
@@ -70,7 +85,7 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
         if (currentCodec == codec) return
         currentCodec = codec
         connections.values.forEach { it.audioManager.setCodec(codec) }
-        Log.d(TAG, "Audio codec switched to $codec for ${connections.size} connections")
+        AppLog.d(TAG, "Audio codec switched to $codec for ${connections.size} connections")
     }
 
     /** 应用新的音量到所有连接 */
@@ -123,7 +138,7 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
             disconnectFromServer(serverId)
         }
 
-        Log.d(TAG, "Connecting to server: ${config.name} (${config.host}:${config.port})")
+        AppLog.d(TAG, "Connecting to server: ${config.name} (${config.host}:${config.port})")
 
         val udpClient = UdpClient()
         val audioManager = audioManagerFactory(udpClient)
@@ -180,7 +195,7 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
                         }
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed to load device data: ${e.message}")
+                    AppLog.w(TAG, "Failed to load device data: ${e.message}")
                 }
 
                 val device = deviceData ?: resources.deviceData
@@ -214,19 +229,19 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
                     if (lastRoomId > 0) {
                         updateState(serverId) { it.copy(currentRoomId = lastRoomId) }
                         withContext(Dispatchers.IO) { udpClient.sendJoinRoom(lastRoomId) }
-                        Log.d(TAG, "Rejoined last room $lastRoomId on $serverId")
+                        AppLog.d(TAG, "Rejoined last room $lastRoomId on $serverId")
                     }
 
                     emitState()
                     true
                 } else {
-                    Log.e(TAG, "UDP connect failed for ${config.host}:$port")
+                    AppLog.e(TAG, "UDP connect failed for ${config.host}:$port")
                     cleanupFailedConnection(serverId)
                     false
                 }
             },
             onFailure = { error ->
-                Log.e(TAG, "Login failed for ${config.host}: ${error.message}")
+                AppLog.e(TAG, "Login failed for ${config.host}: ${error.message}")
                 cleanupFailedConnection(serverId)
                 false
             }
@@ -237,10 +252,12 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
      * 连接失败时清理残留资源与状态，
      * 使该服务器回退到"未连接"列表，用户可以直接重试。
      */
-    private fun cleanupFailedConnection(serverId: String) {
+    private suspend fun cleanupFailedConnection(serverId: String) {
         connections.remove(serverId)?.let { res ->
-            res.refreshJob?.cancel()
-            res.voiceSessionJob?.cancel()
+            // 先取消并等协程真正退出，再释放音频/UDP：否则静默监护协程可能
+            // 正在 flush 会话，却读到已 release 的 AudioManager（use-after-free）
+            res.refreshJob?.cancelAndJoin()
+            res.voiceSessionJob?.cancelAndJoin()
             try { res.udpClient.release() } catch (_: Exception) {}
             try { res.audioManager.release() } catch (_: Exception) {}
         }
@@ -250,16 +267,18 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
         emitState()
     }
 
-    fun disconnectFromServer(serverId: String) {
-        val resources = connections[serverId] ?: return
-        resources.refreshJob?.cancel()
-        resources.voiceSessionJob?.cancel()
+    suspend fun disconnectFromServer(serverId: String) {
+        // 先从 connections 摘除：静默监护协程下一轮检查 `connections[id] !== resources`
+        // 就会自行 break。随后 cancelAndJoin 等它真正退出，最后才释放资源，
+        // 避免协程还在 flush 时 AudioManager 已被 release。
+        val resources = connections.remove(serverId) ?: return
+        resources.refreshJob?.cancelAndJoin()
+        resources.voiceSessionJob?.cancelAndJoin()
         resources.udpClient.release()
         resources.audioManager.release()
         connectionStates[serverId]?.serverHost?.takeIf { it.isNotEmpty() }?.let {
             ApiClient.clearTokenForServer(it)
         }
-        connections.remove(serverId)
         connectionStates.remove(serverId)
         // 连接已移除，其互斥锁无并发竞争者，直接回收避免 map 无界增长
         connectMutexes.remove(serverId)
@@ -272,7 +291,7 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
         }
 
         emitState()
-        Log.d(TAG, "Disconnected from server: $serverId")
+        AppLog.d(TAG, "Disconnected from server: $serverId")
     }
 
     /**
@@ -289,7 +308,7 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
 
         // isActive 由 emitState 统一按 activeId 重算，无需逐个 copy
         emitState()
-        Log.d(TAG, "Switched active server to: $serverId")
+        AppLog.d(TAG, "Switched active server to: $serverId")
     }
 
     /**
@@ -347,12 +366,12 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
 
     suspend fun sendTextMessage(serverId: String, callsign: String, text: String, ssid: Int = 179, dmrId: Int = 0): Boolean {
         val resources = connections[serverId] ?: run {
-            Log.e(TAG, "sendTextMessage: no connection for serverId=$serverId")
+            AppLog.e(TAG, "sendTextMessage: no connection for serverId=$serverId")
             return false
         }
         val udp = resources.udpClient
         if (!udp.isConnected()) {
-            Log.e(TAG, "sendTextMessage: UDP not connected for serverId=$serverId")
+            AppLog.e(TAG, "sendTextMessage: UDP not connected for serverId=$serverId")
             return false
         }
         val devModel = resources.deviceData?.devModel ?: 101
@@ -360,19 +379,19 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
         // UDP 发包是网络操作，必须在 IO 线程执行，否则主线程调用会抛 NetworkOnMainThreadException
         val sent = withContext(Dispatchers.IO) { udp.sendPacket(packet) }
         if (!sent) {
-            Log.e(TAG, "sendTextMessage: sendPacket failed for serverId=$serverId")
+            AppLog.e(TAG, "sendTextMessage: sendPacket failed for serverId=$serverId")
         }
         return sent
     }
 
     suspend fun sendLocation(serverId: String, callsign: String, latitude: Double, longitude: Double, ssid: Int = 179, dmrId: Int = 0) {
         val resources = connections[serverId] ?: run {
-            Log.e(TAG, "sendLocation: no connection for serverId=$serverId")
+            AppLog.e(TAG, "sendLocation: no connection for serverId=$serverId")
             return
         }
         val packet = Nrl21Protocol.createLocationPacket(callsign, latitude, longitude, ssid, 101, dmrId)
         if (!withContext(Dispatchers.IO) { resources.udpClient.sendPacket(packet) }) {
-            Log.e(TAG, "sendLocation: sendPacket failed for serverId=$serverId")
+            AppLog.e(TAG, "sendLocation: sendPacket failed for serverId=$serverId")
         }
     }
 
@@ -385,12 +404,12 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
      */
     suspend fun joinRoom(serverId: String, roomId: Int, asListen: Boolean = false) {
         val resources = connections[serverId] ?: run {
-            Log.e(TAG, "joinRoom: no connection for serverId=$serverId")
+            AppLog.e(TAG, "joinRoom: no connection for serverId=$serverId")
             return
         }
         val udp = resources.udpClient
         if (!udp.isConnected()) {
-            Log.e(TAG, "joinRoom: UDP not connected for serverId=$serverId")
+            AppLog.e(TAG, "joinRoom: UDP not connected for serverId=$serverId")
             return
         }
 
@@ -419,7 +438,7 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
                             resources.deviceData = device.copy(groupId = roomId)
                         }
                     } catch (e: Exception) {
-                        Log.w(TAG, "joinRoom: updateDevice failed: ${e.message}")
+                        AppLog.w(TAG, "joinRoom: updateDevice failed: ${e.message}")
                     }
                 }
             }
@@ -429,13 +448,13 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
             updateState(serverId) { it.copy(currentRoomId = roomId) }
         }
         emitState()
-        Log.d(TAG, "joinRoom: serverId=$serverId roomId=$roomId listen=$asListen")
+        AppLog.d(TAG, "joinRoom: serverId=$serverId roomId=$roomId listen=$asListen")
     }
 
     /** 停止收听某台服务器的房间（正式加入的房间不受影响） */
     fun stopListening(serverId: String) {
         _listenRooms.value = _listenRooms.value - serverId
-        Log.d(TAG, "stopListening: serverId=$serverId")
+        AppLog.d(TAG, "stopListening: serverId=$serverId")
     }
 
     suspend fun loadRoomList(serverId: String): List<ApiClient.RoomInfo> {
@@ -443,7 +462,7 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
         return try {
             ApiClient.getRoomList(state.serverHost).getOrNull() ?: emptyList()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to load room list: ${e.message}")
+            AppLog.e(TAG, "Failed to load room list: ${e.message}")
             emptyList()
         }
     }
@@ -478,7 +497,11 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
         getActiveConnection()?.audioManager?.isTransmitting() == true
 
     fun release() {
-        connections.keys.toList().forEach { disconnectFromServer(it) }
+        // 服务销毁路径：必须等各连接的监护协程退出后再释放底层资源。
+        // 协程跑在 Dispatchers.IO 上，cancelAndJoin 立即返回，不会卡住主线程。
+        kotlinx.coroutines.runBlocking {
+            connections.keys.toList().forEach { disconnectFromServer(it) }
+        }
         scope.cancel()
     }
 
@@ -502,15 +525,16 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
         var lastLocSsid = -1
         var lastLocAt = 0L
 
-        fun flushVoiceSession() {
-            if (sessionCallsign.isEmpty()) return
-            val callsign = sessionCallsign
-            val ssid = sessionSsid
-            val devModel = sessionDevModel
-            val dmrId = sessionDmrId
-            val opus = sessionOpus
-            val mdcLabel = sessionMdcLabel
-            val pcm = sessionPcm.toByteArray()
+        // 锁内只做状态裁剪与拷贝，返回快照；回调一律在锁外执行。
+        // 原实现直接在 synchronized(voiceLock) 里调 clearLiveSpeaker / VoiceClipStore.put /
+        // onVoiceReceived（进而写 MessageStore、刷新 UI），锁内重活 + 反向回调，
+        // 容易与 UI 线程形成锁顺序反转，是 ANR/死锁的温床。
+        fun takeVoiceSessionLocked(): VoiceFlush? {
+            if (sessionCallsign.isEmpty()) return null
+            val flush = VoiceFlush(
+                sessionCallsign, sessionSsid, sessionDevModel, sessionDmrId,
+                sessionOpus, sessionMdcLabel, sessionPcm.toByteArray()
+            )
             sessionPcm.reset()
             sessionCallsign = ""
             sessionSsid = 0
@@ -521,16 +545,24 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
             sessionMdc = null
             sessionDurationMs = 0
             lastVoicePacketTime.set(0)
+            return flush
+        }
+
+        /** 会话快照落库与回调：必须在 voiceLock 之外调用 */
+        fun deliverVoiceSession(flush: VoiceFlush) {
             clearLiveSpeaker(serverId)
 
             var clipId = ""
             var durationMs = 0L
-            if (pcm.isNotEmpty()) {
+            if (flush.pcm.isNotEmpty()) {
                 clipId = java.util.UUID.randomUUID().toString()
-                com.ham78.app.audio.VoiceClipStore.put(clipId, pcm)
-                durationMs = com.ham78.app.audio.VoiceClipStore.durationMs(pcm)
+                com.ham78.app.audio.VoiceClipStore.put(clipId, flush.pcm)
+                durationMs = com.ham78.app.audio.VoiceClipStore.durationMs(flush.pcm)
             }
-            onVoiceReceived?.invoke(serverId, callsign, ssid, clipId, durationMs, devModel, dmrId, opus, mdcLabel)
+            onVoiceReceived?.invoke(
+                serverId, flush.callsign, flush.ssid, clipId, durationMs,
+                flush.devModel, flush.dmrId, flush.opus, flush.mdcLabel
+            )
         }
 
         // 静默超时监护：单一协程定期检查，替代原"每包取消并重启延迟协程"的防抖
@@ -542,9 +574,24 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
                 if (connections[serverId] !== resources) break
                 val last = lastVoicePacketTime.get()
                 if (last > 0 && System.currentTimeMillis() - last >= VOICE_SESSION_GAP_MS) {
-                    synchronized(voiceLock) { flushVoiceSession() }
+                    val flush = synchronized(voiceLock) { takeVoiceSessionLocked() }
+                    flush?.let { deliverVoiceSession(it) }
                 }
             }
+        }
+
+        // UDP 层自己重连成功后会把状态改回 CONNECTED，但上层如果没人同步，
+        // connectionStates 会长期停在 RECONNECTING，界面与实际链路对不上。
+        // 这里把底层状态单向同步上来（连接被移除后自动停止收集）。
+        scope.launch {
+            resources.udpClient.connectionState
+                .takeWhile { connections[serverId] === resources }
+                .collect { udpState ->
+                    if (connectionStates[serverId]?.connectionState != udpState) {
+                        updateState(serverId) { it.copy(connectionState = udpState) }
+                        emitState()
+                    }
+                }
         }
 
         resources.udpClient.packetListener = object : UdpClient.PacketListener {
@@ -569,10 +616,11 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
                         var shownDmr = 0
                         var shownOpus = false
                         var shownMdc = ""
+                        var flushToDeliver: VoiceFlush? = null
                         synchronized(voiceLock) {
                             if (sessionCallsign.isNotEmpty() &&
                                 (packet.callSign != sessionCallsign || packet.ssid != sessionSsid)) {
-                                flushVoiceSession()
+                                flushToDeliver = takeVoiceSessionLocked()
                             }
                             if (sessionCallsign.isEmpty()) {
                                 sessionCallsign = packet.callSign
@@ -591,11 +639,18 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
                                 val label = sessionMdc?.feedPcm16Le(it)
                                 if (!label.isNullOrEmpty()) sessionMdcLabel = label
                             }
+                            // 先取展示值，再判断是否超长分段：flush 会把计时清零
                             shownDuration = sessionDurationMs
                             shownDmr = sessionDmrId
                             shownOpus = sessionOpus
                             shownMdc = sessionMdcLabel
+                            if (sessionPcm.size() >= MAX_SESSION_PCM_BYTES) {
+                                // 单段封顶 60 秒：先落一段，后续同呼号包自然开新段
+                                flushToDeliver = takeVoiceSessionLocked()
+                            }
                         }
+                        // 回调在锁外：写 MessageStore / 通知 UI 不再阻塞语音线程
+                        flushToDeliver?.let { deliverVoiceSession(it) }
                         lastVoicePacketTime.set(System.currentTimeMillis())
                         noteLiveSpeaker(serverId, packet, shownDuration, shownDmr, shownOpus, shownMdc)
                     }
@@ -613,9 +668,7 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
                                     lastLocCallSign = packet.callSign
                                     lastLocSsid = packet.ssid
                                     lastLocAt = now
-                                    val timestamp = synchronized(timestampFormat) {
-                                        timestampFormat.format(java.util.Date())
-                                    }
+                                    val timestamp = com.ham78.app.util.TimeFormat.hhmmss()
                                     onTextMessageReceived?.invoke(
                                         serverId, packet.callSign, packet.ssid,
                                         "[loc]${textContent.body}", timestamp, packet.devModel, packet.dmrId
@@ -625,9 +678,7 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
                             return
                         }
 
-                        val timestamp = synchronized(timestampFormat) {
-                            timestampFormat.format(java.util.Date())
-                        }
+                        val timestamp = com.ham78.app.util.TimeFormat.hhmmss()
                         onTextMessageReceived?.invoke(
                             serverId, packet.callSign, packet.ssid, textContent.body, timestamp, packet.devModel, packet.dmrId
                         )
@@ -636,11 +687,11 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
             }
 
             override fun onError(error: String) {
-                Log.e(TAG, "Server $serverId error: $error")
+                AppLog.e(TAG, "Server $serverId error: $error")
             }
 
             override fun onConnectionLost() {
-                Log.w(TAG, "Server $serverId connection lost")
+                AppLog.w(TAG, "Server $serverId connection lost")
                 updateState(serverId) { it.copy(connectionState = ConnectionState.RECONNECTING) }
                 emitState()
             }
@@ -659,6 +710,9 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
 
     private suspend fun refreshServerData(serverId: String, resources: ServerResources, serverHost: String, userInfo: ApiClient.UserInfo) {
         try {
+            // 链路新鲜度先更新：即使下面 API 超时，顶部指示条也要继续反映
+            // "最近一次收到 UDP 包" 的真实时间，否则网络断了界面还显示满格
+            updateState(serverId) { it.copy(lastInboundMs = resources.udpClient.lastInboundMs) }
             val ssid = resources.deviceData?.ssid ?: 179
             val deviceResult = ApiClient.getDevice(serverHost, userInfo.callsign, ssid)
             deviceResult.getOrNull()?.let { device ->
@@ -684,8 +738,11 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Refresh failed for $serverId: ${e.message}")
+            AppLog.e(TAG, "Refresh failed for $serverId: ${e.message}")
         }
+        // API 失败也要推一次：lastInboundMs 在上面已经更新，
+        // 这里统一 emit，emitState 自己会跳过没有变化的情况
+        emitState()
     }
 
     // 同一个人连续说话时，时长最多 200ms 推一次界面。语音包每秒几十个，不能每个都刷
@@ -743,9 +800,14 @@ class MultiServerManager(private val audioManagerFactory: (UdpClient) -> AudioMa
 
     private fun emitState() {
         val activeId = _activeServerId.value
+        // 增量更新：状态没变的条目直接复用旧对象，只给 isActive 变化的做 copy；
+        // 整体与上一份相等时不再赋值，避免每次心跳/joinRoom 都触发下游重组。
         val list = connectionStates.values.map { state ->
-            state.copy(isActive = state.serverId == activeId)
+            val isActive = state.serverId == activeId
+            if (state.isActive == isActive) state else state.copy(isActive = isActive)
         }
-        _serverConnections.value = list
+        if (_serverConnections.value != list) {
+            _serverConnections.value = list
+        }
     }
 }

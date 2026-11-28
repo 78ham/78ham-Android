@@ -9,7 +9,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
-import android.util.Log
+import com.ham78.app.util.AppLog
 import android.view.KeyEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -102,7 +102,7 @@ class PttController(private val context: Context) {
     fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode in PTT_KEYCODES || event.keyCode in BUTTON_RANGE || event.keyCode == pttKeyCode) {
             if (isPotentialPttKey(event.keyCode)) {
-                Log.d(TAG, "KeyEvent: keyCode=${event.keyCode} action=${event.action} source=${event.source}")
+                AppLog.d(TAG, "KeyEvent: keyCode=${event.keyCode} action=${event.action} source=${event.source}")
             }
             handlePttEvent(event.action)
             return true
@@ -226,7 +226,7 @@ class PttController(private val context: Context) {
                 androidx.core.content.ContextCompat.RECEIVER_EXPORTED
             )
         } catch (e: Exception) {
-            Log.e(TAG, "register mtkPttReceiver failed", e)
+            AppLog.e(TAG, "register mtkPttReceiver failed", e)
         }
     }
 

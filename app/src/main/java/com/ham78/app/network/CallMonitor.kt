@@ -3,7 +3,7 @@ package com.ham78.app.network
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.util.Log
+import com.ham78.app.util.AppLog
 import com.ham78.app.audio.G711Codec
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -92,7 +92,7 @@ class CallMonitor(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                Log.w(TAG, "monitor ws: ${t.message}")
+                AppLog.w(TAG, "monitor ws: ${t.message}")
                 publish(false)
                 if (!closed) {
                     webSocket.cancel()

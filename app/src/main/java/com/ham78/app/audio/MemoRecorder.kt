@@ -4,7 +4,7 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.util.Log
+import com.ham78.app.util.AppLog
 import androidx.core.content.ContextCompat
 import android.Manifest
 import android.content.pm.PackageManager
@@ -61,7 +61,7 @@ class MemoRecorder(private val context: Context) {
                 minBuf.coerceAtLeast(AudioRecorder.BYTES_PER_FRAME * 5)
             )
             if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
-                Log.e(TAG, "AudioRecord 初始化失败")
+                AppLog.e(TAG, "AudioRecord 初始化失败")
                 audioRecord?.release()
                 audioRecord = null
                 return false
@@ -76,7 +76,7 @@ class MemoRecorder(private val context: Context) {
             }, "MemoRecorder").apply { start() }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "启动录音失败", e)
+            AppLog.e(TAG, "启动录音失败", e)
             stopInternal(discard = true)
             false
         }

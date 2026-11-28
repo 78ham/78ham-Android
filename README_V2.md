@@ -1,5 +1,9 @@
 # 🎉 78HAM V2 完整说明
 
+> **文档说明**：本文是 V2 时期的历史记录。文中提到的 `MessageScreen.kt` 已不存在，
+> 相关 UI 已迁移到 `ui/screens/PttScreen.kt`；`VoiceService.kt` 从未存在，对讲逻辑在
+> `service/TalkService.kt`。以源码树为准。
+
 ## 📦 构建成功！
 
 ```

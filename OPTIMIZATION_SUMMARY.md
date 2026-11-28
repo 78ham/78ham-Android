@@ -219,7 +219,8 @@
 - `AudioPlayer.playClip()`：复用单一播放线程按帧投递整段 PCM，队列将满时等待消费，**不会**被 `MAX_QUEUE_SIZE` 截断。
 - 消息界面语音气泡显示 ▶ 图标和时长，**点击即可重听**。
 
-**改动文件**：`VoiceClipStore.kt`(新)、`AudioPlayer.kt`、`AudioManager.kt`、`MultiServerManager.kt`、`MessageStore.kt`、`TalkService.kt`、`MainApp.kt`、`MessageScreen.kt`。
+**改动文件**：`VoiceClipStore.kt`(新)、`AudioPlayer.kt`、`AudioManager.kt`、`MultiServerManager.kt`、`MessageStore.kt`、`TalkService.kt`、`MainApp.kt`、`PttScreen.kt`。
+（原文写的 `MessageScreen.kt` 已不存在，语音回放 UI 在 `ui/screens/PttScreen.kt`。）
 
 ## 3. 消息节流导致“最后一条不显示”——修复
 

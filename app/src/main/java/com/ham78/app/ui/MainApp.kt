@@ -65,6 +65,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -364,19 +365,45 @@ fun MainApp(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 } else if (activeServer?.isOnline == true) {
-                                    Text(
-                                        text = buildString {
-                                            append(activeServer.name)
-                                            if (activeServer.callsign.isNotEmpty()) {
-                                                append(" · ")
-                                                append(activeServer.callsign)
-                                            }
-                                        },
-                                        fontSize = 11.sp,
-                                        color = TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    // 原来这里是纯文字 "服务器 · 呼号"。
+                                    // 换成同一行的呼号 + 9 段链路条：高度不变，
+                                    // 但链路好坏从"看不见"变成余光可见。
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = buildString {
+                                                append(activeServer.name)
+                                                if (activeServer.callsign.isNotEmpty()) {
+                                                    append(" · ")
+                                                    append(activeServer.callsign)
+                                                }
+                                            },
+                                            fontSize = 11.sp,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        MiniSMeter(
+                                            level = linkLevel(
+                                                activeServer.lastInboundMs,
+                                                activeServer.isOnline
+                                            ),
+                                            transmitting = isTransmitting
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = if (isTransmitting) "TX" else "S" +
+                                                (linkLevel(activeServer.lastInboundMs, activeServer.isOnline) * 9)
+                                                    .toInt().coerceIn(0, 9),
+                                            fontSize = 9.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (isTransmitting) PttTransmitting else TextSecondary
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -605,7 +632,7 @@ fun MainApp(
                             scope.launch { talkService.connectToServer(config) }
                         },
                         onDisconnect = { serverId ->
-                            talkService.disconnectFromServer(serverId)
+                            scope.launch { talkService.disconnectFromServer(serverId) }
                         },
                         onSwitchActive = { serverId ->
                             talkService.switchActiveServer(serverId)

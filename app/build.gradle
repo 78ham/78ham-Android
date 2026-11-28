@@ -3,6 +3,15 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
+// 签名口令放在 signing.properties（gitignore 里排除），不进仓库。
+// 文件缺失时 release 仍能构建，只是产出未签名的 APK —— 避免 CI/新机器直接失败。
+def signingPropsFile = rootProject.file('signing.properties')
+def signingProps = new Properties()
+if (signingPropsFile.exists()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+def hasSigning = signingProps.containsKey('RELEASE_STORE_FILE')
+
 android {
     namespace 'com.ham78.app'
     compileSdk 35
@@ -11,8 +20,8 @@ android {
         applicationId "com.ham78.app"
         minSdk 23
         targetSdk 35
-        versionCode 8
-        versionName "1.2.0"
+        versionCode 9
+        versionName "1.2.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -20,10 +29,24 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasSigning) {
+            release {
+                storeFile rootProject.file(signingProps['RELEASE_STORE_FILE'])
+                storePassword signingProps['RELEASE_STORE_PASSWORD']
+                keyAlias signingProps['RELEASE_KEY_ALIAS']
+                keyPassword signingProps['RELEASE_KEY_PASSWORD']
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
     compileOptions {
@@ -32,6 +55,8 @@ android {
     }
     buildFeatures {
         compose true
+        // AppLog 用 BuildConfig.DEBUG 决定 release 是否输出日志
+        buildConfig true
     }
     packaging {
         resources {

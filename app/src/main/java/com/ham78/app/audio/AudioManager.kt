@@ -1,7 +1,7 @@
 package com.ham78.app.audio
 
 import android.content.Context
-import android.util.Log
+import com.ham78.app.util.AppLog
 import com.ham78.app.data.AudioCodec
 import com.ham78.app.network.Nrl21Protocol
 import com.ham78.app.network.UdpClient
@@ -84,7 +84,7 @@ class AudioManager(private val context: Context, private val udpClient: UdpClien
         }
 
         override fun onError(error: String) {
-            Log.e(TAG, "Record error: $error")
+            AppLog.e(TAG, "Record error: $error")
             _isTransmitting.value = false
         }
     }
@@ -142,9 +142,9 @@ class AudioManager(private val context: Context, private val udpClient: UdpClien
         val success = recorder.startRecording()
         if (success) {
             _isTransmitting.value = true
-            Log.d(TAG, "Started transmitting")
+            AppLog.d(TAG, "Started transmitting")
         } else {
-            Log.e(TAG, "Failed to start recording")
+            AppLog.e(TAG, "Failed to start recording")
             player.ensurePlayerReady()
         }
         return success
@@ -159,7 +159,7 @@ class AudioManager(private val context: Context, private val udpClient: UdpClien
 
         player.ensurePlayerReady()
 
-        Log.d(TAG, "Stopped transmitting")
+        AppLog.d(TAG, "Stopped transmitting")
     }
 
     /**
@@ -215,7 +215,7 @@ class AudioManager(private val context: Context, private val udpClient: UdpClien
             frameIndex++
         }
 
-        Log.d(TAG, "Signal transmitted: $totalFrames frames (${pcm.size} bytes)")
+        AppLog.d(TAG, "Signal transmitted: $totalFrames frames (${pcm.size} bytes)")
         return true
     }
 

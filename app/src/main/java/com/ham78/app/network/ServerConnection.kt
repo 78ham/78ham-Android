@@ -45,7 +45,12 @@ data class ServerConnection(
     val callsign: String = "",
     val ssid: Int = 179,
     val dmrId: Int = 0,
-    val isActive: Boolean = false       // 是否为当前活跃服务器
+    val isActive: Boolean = false,      // 是否为当前活跃服务器
+    /**
+     * 最近一次收到服务器包的时刻，来自 UdpClient.lastInboundMs。
+     * UI 用它算链路新鲜度（顶部 S 条），0 表示还没收到过包。
+     */
+    val lastInboundMs: Long = 0
 ) {
     val statusText: String get() = when (connectionState) {
         ConnectionState.CONNECTED -> "已连接"

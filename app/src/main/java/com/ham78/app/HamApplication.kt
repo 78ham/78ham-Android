@@ -6,7 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import android.util.Log
+import com.ham78.app.util.AppLog
 
 class HamApplication : Application() {
 
@@ -20,7 +20,7 @@ class HamApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        Log.d(TAG, "78HAM Application started")
+        AppLog.d(TAG, "78HAM Application started")
     }
 
     /**
@@ -48,7 +48,7 @@ class HamApplication : Application() {
             try {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             } catch (e2: Exception) {
-                Log.w(TAG, "Battery optimization request failed", e2)
+                AppLog.w(TAG, "Battery optimization request failed", e2)
             }
         }
     }

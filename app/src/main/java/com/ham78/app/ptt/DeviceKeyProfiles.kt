@@ -1,7 +1,7 @@
 package com.ham78.app.ptt
 
 import android.os.Build
-import android.util.Log
+import com.ham78.app.util.AppLog
 
 /**
  * 设备按键方案配置
@@ -46,7 +46,7 @@ object DeviceKeyProfiles {
 
     fun detect(): DeviceProfile {
         val profile = profiles.first { it.match() }
-        Log.i("DeviceKeyProfiles",
+        AppLog.i("DeviceKeyProfiles",
             "Device: model=${Build.MODEL}, manufacturer=${Build.MANUFACTURER}, " +
             "hardware=${Build.HARDWARE} -> profile=${profile.name}")
         return profile

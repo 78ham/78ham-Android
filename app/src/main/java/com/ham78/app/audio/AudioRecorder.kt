@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.util.Log
+import com.ham78.app.util.AppLog
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
@@ -87,7 +87,7 @@ class AudioRecorder(private val context: Context) {
             )
 
             if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
-                Log.e(TAG, "AudioRecord初始化失败")
+                AppLog.e(TAG, "AudioRecord初始化失败")
                 audioRecord?.release()
                 audioRecord = null
                 return false
@@ -100,10 +100,10 @@ class AudioRecorder(private val context: Context) {
                 recordingLoop()
             }
 
-            Log.d(TAG, "Recording started")
+            AppLog.d(TAG, "Recording started")
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Start recording failed", e)
+            AppLog.e(TAG, "Start recording failed", e)
             audioDataListener?.onError("启动录音失败: ${e.message}")
             false
         }
@@ -122,11 +122,11 @@ class AudioRecorder(private val context: Context) {
                 release()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Stop recording error", e)
+            AppLog.e(TAG, "Stop recording error", e)
         }
         audioRecord = null
 
-        Log.d(TAG, "Recording stopped")
+        AppLog.d(TAG, "Recording stopped")
     }
 
     private suspend fun recordingLoop() {
@@ -153,7 +153,7 @@ class AudioRecorder(private val context: Context) {
                 break
             } catch (e: Exception) {
                 if (isRecording.get()) {
-                    Log.e(TAG, "Recording error", e)
+                    AppLog.e(TAG, "Recording error", e)
                     audioDataListener?.onError("录音错误: ${e.message}")
                 }
             }

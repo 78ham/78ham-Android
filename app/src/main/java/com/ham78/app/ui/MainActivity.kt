@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        android.util.Log.d("MainActivity", "dispatchKeyEvent: keyCode=${event.keyCode} action=${event.action}")
+        com.ham78.app.util.AppLog.d("MainActivity", "dispatchKeyEvent: keyCode=${event.keyCode} action=${event.action}")
         val service = talkService
         if (service != null && service.handleKeyEvent(event)) {
             return true

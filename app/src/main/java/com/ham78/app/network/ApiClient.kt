@@ -1,6 +1,6 @@
 package com.ham78.app.network
 
-import android.util.Log
+import com.ham78.app.util.AppLog
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -417,10 +417,10 @@ object ApiClient {
         try {
             Result.success(block(serverHost ?: ""))
         } catch (e: ApiException) {
-            Log.w(TAG, "API error: ${e.message}")
+            AppLog.w(TAG, "API error: ${e.message}")
             Result.failure(e)
         } catch (e: Exception) {
-            Log.e(TAG, "API exception", e)
+            AppLog.e(TAG, "API exception", e)
             Result.failure(e)
         }
     }
@@ -457,7 +457,6 @@ object ApiClient {
             headers.forEach { (key, value) -> setRequestProperty(key, value) }
         }
 
-        var reusable = false
         try {
             if (body != null && method == "POST") {
                 connection.doOutput = true
@@ -475,20 +474,21 @@ object ApiClient {
                 connection.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
             }
 
-            Log.d(TAG, "$method $url - Status: $statusCode")
+            AppLog.d(TAG, "$method $url - Status: $statusCode")
             // 只打状态码与长度，避免把含 token 的登录响应泄露到 logcat
-            if (response.length < 500) Log.d(TAG, "Response length: ${response.length}")
+            if (response.length < 500) AppLog.d(TAG, "Response length: ${response.length}")
 
             if (statusCode !in 200..299) {
                 throw ApiException("HTTP $statusCode")
             }
 
-            // 完整读取响应后不断开底层连接：平台 keep-alive 池可复用 TLS 会话，
-            // 5 秒周期的设备/群组轮询省去重复 TCP+TLS 握手，延迟显著降低
-            reusable = true
+            // 显式断开：HttpURLConnection 的 keep-alive 池由 JVM 全局持有，
+            // 这里不主动 disconnect 时，低端机上长期轮询会累积到
+            // "Too many open files"。多服务器 × 5 秒轮询的频率下，
+            // 连接可预期回收比复用几毫秒 TLS 更重要。
             return response
         } finally {
-            if (!reusable) connection.disconnect()
+            connection.disconnect()
         }
     }
 
@@ -607,7 +607,6 @@ object ApiClient {
         }
 
     private fun readResponse(connection: HttpURLConnection): String {
-        var reusable = false
         try {
             val statusCode = connection.responseCode
             val response = if (statusCode in 200..299) {
@@ -616,10 +615,9 @@ object ApiClient {
                 connection.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
             }
             if (statusCode !in 200..299) throw ApiException("HTTP $statusCode")
-            reusable = true
             return response
         } finally {
-            if (!reusable) connection.disconnect()
+            connection.disconnect()
         }
     }
 

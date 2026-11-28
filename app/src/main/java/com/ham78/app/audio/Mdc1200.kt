@@ -32,7 +32,7 @@ class Mdc1200Decoder(sampleRate: Int = 8000) {
 
     private val du = Array(MDC_ND) { i ->
         // 五个解码器相位错开。除法按原库的浮点再取整，不能用整数除。
-        val thu = Math.floor(i * 2.0 * (0x80000000.0 / MDC_ND)).toLong().toUInt()
+        val thu = Math.floor(i * 2.0 * (2147483648.0 / MDC_ND)).toLong().toUInt()
         Decoder(thu = thu, nlstep = i)
     }
 

@@ -2,7 +2,7 @@ package com.ham78.app.audio
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
-import android.util.Log
+import com.ham78.app.util.AppLog
 import java.util.Locale
 import kotlin.coroutines.resume
 
@@ -42,7 +42,7 @@ class TtsAnnouncer(private val context: Context) {
                 val result = tts?.setLanguage(Locale.SIMPLIFIED_CHINESE)
                 if (result == TextToSpeech.LANG_MISSING_DATA ||
                     result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    Log.w(TAG, "Chinese TTS unavailable (result=$result), using engine default")
+                    AppLog.w(TAG, "Chinese TTS unavailable (result=$result), using engine default")
                     tts?.language = Locale.getDefault()
                 }
             }
@@ -129,17 +129,17 @@ class TtsAnnouncer(private val context: Context) {
             // onDone 没来（引擎不回调）时退回"文件大小稳定"判断
             val complete = done == true || waitForFileStable(wavFile)
             if (!complete) {
-                Log.w(TAG, "TTS synthesis did not complete")
+                AppLog.w(TAG, "TTS synthesis did not complete")
                 return null
             }
 
             val pcm = WavReader.readPcm8k(wavFile)
             if (pcm == null) {
-                Log.w(TAG, "TTS WAV read failed (size=${wavFile.length()})")
+                AppLog.w(TAG, "TTS WAV read failed (size=${wavFile.length()})")
             }
             return pcm
         } catch (e: Exception) {
-            Log.e(TAG, "TTS synthesize error", e)
+            AppLog.e(TAG, "TTS synthesize error", e)
             return null
         } finally {
             try { wavFile.delete() } catch (_: Exception) {}

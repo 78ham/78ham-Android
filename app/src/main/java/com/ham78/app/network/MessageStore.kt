@@ -2,7 +2,7 @@ package com.ham78.app.network
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Log
+import com.ham78.app.util.AppLog
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.CoroutineScope
@@ -55,7 +55,7 @@ class MessageStore(private val context: Context? = null) {
 
     private val prefs: SharedPreferences? by lazy {
         context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            ?: Log.w("MessageStore", "No context provided — persistence disabled").let { null }
+            ?: AppLog.w("MessageStore", "No context provided — persistence disabled").let { null }
     }
 
     private val _allMessages = MutableStateFlow<List<TextMessage>>(emptyList())
@@ -99,7 +99,7 @@ class MessageStore(private val context: Context? = null) {
         lists.forEach { if (it.isNotEmpty()) queue.offer(it) }
         val result = ArrayList<TextMessage>()
         while (queue.isNotEmpty()) {
-            val smallest = queue.poll()
+            val smallest = queue.poll() ?: break
             result.add(smallest.first())
             if (smallest.size > 1) queue.offer(smallest.subList(1, smallest.size))
         }
@@ -128,7 +128,7 @@ class MessageStore(private val context: Context? = null) {
             }
             emitState()
         } catch (e: Exception) {
-            Log.e("MessageStore", "Failed to load messages", e)
+            AppLog.e("MessageStore", "Failed to load messages", e)
         }
     }
 
@@ -140,7 +140,7 @@ class MessageStore(private val context: Context? = null) {
             }
             store.edit().putString(KEY_MESSAGES, gson.toJson(toSave)).apply()
         } catch (e: Exception) {
-            Log.e("MessageStore", "Failed to save messages", e)
+            AppLog.e("MessageStore", "Failed to save messages", e)
         }
     }
 

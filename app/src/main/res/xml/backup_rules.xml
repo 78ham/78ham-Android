@@ -2,4 +2,7 @@
 <full-backup-content>
     <include domain="sharedpref" path="."/>
     <exclude domain="sharedpref" path="device.xml"/>
+    <!-- EncryptedSharedPreferences 的密钥在 Keystore 里，不会随备份迁移；
+         备份了密文而恢复后解不开，设置会永久变成默认值。整份排除。 -->
+    <exclude domain="sharedpref" path="ham78_settings.xml"/>
 </full-backup-content>

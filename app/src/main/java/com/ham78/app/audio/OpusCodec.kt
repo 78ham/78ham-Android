@@ -1,6 +1,6 @@
 package com.ham78.app.audio
 
-import android.util.Log
+import com.ham78.app.util.AppLog
 import io.github.jaredmdobson.concentus.OpusApplication
 import io.github.jaredmdobson.concentus.OpusDecoder
 import io.github.jaredmdobson.concentus.OpusEncoder
@@ -64,7 +64,7 @@ class OpusCodec {
                 val len = encoder.encode(encodePcmBuffer, 0, FRAME_SAMPLES, encodeOutBuffer, 0, MAX_PACKET_BYTES)
                 encodeOutBuffer.copyOf(len)
             } catch (e: OpusException) {
-                Log.e(TAG, "Opus encode failed", e)
+                AppLog.e(TAG, "Opus encode failed", e)
                 ByteArray(0)
             }
         }
@@ -91,7 +91,7 @@ class OpusCodec {
                 }
                 out
             } catch (e: OpusException) {
-                Log.w(TAG, "Opus decode failed: ${e.message}")
+                AppLog.w(TAG, "Opus decode failed: ${e.message}")
                 ByteArray(0)
             }
         }

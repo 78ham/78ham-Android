@@ -1,5 +1,8 @@
 # 78HAM V2 快速检查清单
 
+> **文档说明**：历史清单。`MessageScreen.kt` 已不存在，语音回放 UI 在
+> `ui/screens/PttScreen.kt`；请对照当前源码树执行测试。
+
 ## ✅ 编译信息
 
 - ✅ 编译状态：**BUILD SUCCESSFUL**

@@ -13,7 +13,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.util.Log
+import com.ham78.app.util.AppLog
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.ham78.app.R
@@ -52,9 +52,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.ham78.app.util.TimeFormat
 import java.util.UUID
 
 /**
@@ -74,7 +72,6 @@ class TalkService : Service() {
         var isRunning = false
     }
 
-    private val timestampFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val binder = LocalBinder()
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -116,7 +113,7 @@ class TalkService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Log.d(TAG, "Service created")
+        AppLog.d(TAG, "Service created")
 
         settingsRepository = SettingsRepository(this)
         locationManager = LocationManager(this)
@@ -140,13 +137,13 @@ class TalkService : Service() {
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        Log.d(TAG, "Service started")
+        AppLog.d(TAG, "Service started")
         // manifest 声明了 microphone 类型：Android 14+ 上 RECORD_AUDIO 未授权时
         // startForeground 会抛 SecurityException，这里兜底避免启动闪退
         try {
             startForeground(NOTIFICATION_ID, createNotification())
         } catch (e: Exception) {
-            Log.e(TAG, "startForeground failed, stopping service", e)
+            AppLog.e(TAG, "startForeground failed, stopping service", e)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -193,7 +190,7 @@ class TalkService : Service() {
                 it.serverId == config.id && it.isOnline
             }
             if (alreadyOnline) {
-                Log.d(TAG, "Auto-connect skipped, ${config.id} already online")
+                AppLog.d(TAG, "Auto-connect skipped, ${config.id} already online")
             } else {
                 serviceScope.launch { connectToServer(config) }
             }
@@ -214,7 +211,7 @@ class TalkService : Service() {
             "78HAM:KeepAliveWakeLock"
         ).apply {
             setReferenceCounted(false)
-            try { acquire() } catch (e: Exception) { Log.e(TAG, "acquireWakeLock failed", e) }
+            try { acquire() } catch (e: Exception) { AppLog.e(TAG, "acquireWakeLock failed", e) }
         }
 
         val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -229,10 +226,10 @@ class TalkService : Service() {
             "78HAM:KeepAliveWifiLock"
         ).apply {
             setReferenceCounted(false)
-            try { acquire() } catch (e: Exception) { Log.e(TAG, "acquireWifiLock failed", e) }
+            try { acquire() } catch (e: Exception) { AppLog.e(TAG, "acquireWifiLock failed", e) }
         }
 
-        Log.d(TAG, "Keep-alive locks acquired")
+        AppLog.d(TAG, "Keep-alive locks acquired")
     }
 
     private fun releaseKeepAliveLocks() {
@@ -240,12 +237,12 @@ class TalkService : Service() {
         try { keepAliveWifiLock?.release() } catch (_: Exception) {}
         keepAliveWakeLock = null
         keepAliveWifiLock = null
-        Log.d(TAG, "Keep-alive locks released")
+        AppLog.d(TAG, "Keep-alive locks released")
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        Log.d(TAG, "Service destroyed")
+        AppLog.d(TAG, "Service destroyed")
 
         releaseKeepAliveLocks()
         multiServerManager.release()
@@ -270,7 +267,7 @@ class TalkService : Service() {
             @Suppress("DEPRECATION")
             audioManager.unregisterMediaButtonEventReceiver(componentName)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to unregister media button receiver", e)
+            AppLog.e(TAG, "Failed to unregister media button receiver", e)
         }
 
         isRunning = false
@@ -281,7 +278,7 @@ class TalkService : Service() {
     suspend fun connectToServer(config: ServerConfig): Boolean =
         multiServerManager.connectToServer(config)
 
-    fun disconnectFromServer(serverId: String) =
+    suspend fun disconnectFromServer(serverId: String) =
         multiServerManager.disconnectFromServer(serverId)
 
     fun switchActiveServer(serverId: String) =
@@ -333,7 +330,7 @@ class TalkService : Service() {
         if (clipId.isEmpty()) return
         val pcm = com.ham78.app.audio.VoiceClipStore.get(clipId)
         if (pcm == null) {
-            Log.w(TAG, "replayVoice: clip not found or expired, id=$clipId")
+            AppLog.w(TAG, "replayVoice: clip not found or expired, id=$clipId")
             return
         }
         multiServerManager.replayVoiceClip(pcm, clipId)
@@ -447,15 +444,19 @@ class TalkService : Service() {
         val job = serviceScope.async { multiServerManager.transmitPcmToActive(pcm) }
         val sent = withContext(NonCancellable) { job.await() }
         if (!sent) {
-            Log.w(TAG, "send$label failed: no active room or busy")
+            AppLog.w(TAG, "send$label failed: no active room or busy")
             showToast("发送失败：请先加入频道（或 PTT 正在发射）")
             return false
         }
 
         // 信号发送也进消息流，用户能看到发过什么
-        val callsign = _serverConnections.value.find { it.serverId == activeId }?.callsign ?: ""
+        val activeConn = _serverConnections.value.find { it.serverId == activeId }
+        val callsign = activeConn?.callsign ?: ""
+        // 用本连接的真实 SSID（登录后 /device/get 带回），没有才退回默认值。
+        // 原来硬编码 DEFAULT_SSID，消息气泡上的 SSID 与本机设备对不上。
+        val ssid = activeConn?.ssid ?: DEFAULT_SSID
         addOwnMessage(
-            activeId, callsign, DEFAULT_SSID,
+            activeId, callsign, ssid,
             "[$label] $summary",
             MessageStore.MessageType.TEXT
         )
@@ -478,7 +479,7 @@ class TalkService : Service() {
         val pcm = RogerBeep.encode(style)
         if (pcm.isEmpty()) return
         multiServerManager.transmitPcmToActive(pcm)
-        Log.d(TAG, "Roger beep sent: $style")
+        AppLog.d(TAG, "Roger beep sent: $style")
     }
 
     // ============== 定时播报 ==============
@@ -486,10 +487,10 @@ class TalkService : Service() {
     /**
      * 定时播报调度协程：每 30 秒对表一次，命中分钟边界时触发任务。
      *
-     * 触发去重：EVERY_* 模式用"上一个已触发的分钟序号"防重复；
+     * 触发去重：EVERY_* 模式按任务 id 记录"上次触发的分钟序号"；
      * DAILY 用"今天已触发的任务 ID 集合"。两者都存内存，重启后重新计时无妨。
      */
-    private var lastScheduleMinute = -1
+    private val lastFiredMinute = mutableMapOf<String, Int>()
     private val firedDailyToday = mutableSetOf<String>()
     private var firedDailyDate = ""
 
@@ -510,13 +511,14 @@ class TalkService : Service() {
         val minuteOfDay = now.hour * 60 + now.minute
         val today = now.toLocalDate().toString()
 
-        // 日期变化时清掉"今天已触发"记录
+        // 日期变化时清掉"今天已触发"记录与分钟去重
         if (today != firedDailyDate) {
             firedDailyDate = today
             firedDailyToday.clear()
+            lastFiredMinute.clear()
         }
         // 分钟序号倒退（跨午夜/手动改时间）时重置去重
-        if (minuteOfDay < lastScheduleMinute) lastScheduleMinute = -1
+        if (lastFiredMinute.values.any { it > minuteOfDay }) lastFiredMinute.clear()
 
         for (schedule in schedules) {
             if (!schedule.enabled) continue
@@ -529,23 +531,28 @@ class TalkService : Service() {
             if (!due) continue
 
             // 去重：DAILY 每天一次（firedDailyToday 记录今天已触发的任务 ID）；
-            // EVERY_* 每分钟一次（lastScheduleMinute 记录上一轮跑到的分钟）
+            // EVERY_* 每个任务各自记录上次触发的分钟，互不影响
             if (schedule.mode == ScheduleMode.DAILY) {
                 if (!firedDailyToday.add(schedule.id)) continue   // 今天已触发过
-            } else if (lastScheduleMinute == minuteOfDay) {
-                continue                                          // 本分钟已经跑过一轮
+            } else {
+                if (lastFiredMinute[schedule.id] == minuteOfDay) continue   // 本任务本分钟已跑过
+                lastFiredMinute[schedule.id] = minuteOfDay
             }
 
-            Log.d(TAG, "Scheduled broadcast: ${schedule.name} (mode=${schedule.mode})")
+            AppLog.d(TAG, "Scheduled broadcast: ${schedule.name} (mode=${schedule.mode})")
             // TTS 合成/发送都可能失败（引擎未就绪、无活跃房间），静默失败会让用户
             // 以为任务没触发；记日志便于排查"定时播报没响"的问题
             val sent = sendTts(schedule.content)
             if (!sent) {
-                Log.w(TAG, "Scheduled broadcast failed: ${schedule.name} (mode=${schedule.mode})")
+                AppLog.w(TAG, "Scheduled broadcast failed: ${schedule.name} (mode=${schedule.mode})")
             }
         }
 
-        lastScheduleMinute = minuteOfDay
+        // 任务被删除后清掉残留的去重记录，避免 map 随历史任务无界增长
+        if (lastFiredMinute.isNotEmpty()) {
+            val alive = schedules.mapTo(HashSet()) { it.id }
+            lastFiredMinute.keys.retainAll(alive)
+        }
     }
 
     /** 手动立刻执行一条定时播报（UI"试播"按钮用） */
@@ -564,17 +571,17 @@ class TalkService : Service() {
 
     suspend fun sendTextMessage(serverId: String, text: String) {
         val connection = multiServerManager.getConnection(serverId) ?: run {
-            Log.e(TAG, "sendTextMessage: no connection for serverId=$serverId")
+            AppLog.e(TAG, "sendTextMessage: no connection for serverId=$serverId")
             return
         }
         val userInfo = connection.userInfo ?: run {
-            Log.e(TAG, "sendTextMessage: no userInfo for serverId=$serverId")
+            AppLog.e(TAG, "sendTextMessage: no userInfo for serverId=$serverId")
             return
         }
         val udpClient = connection.udpClient
 
         if (!udpClient.isConnected()) {
-            Log.e(TAG, "sendTextMessage: UDP not connected for serverId=$serverId")
+            AppLog.e(TAG, "sendTextMessage: UDP not connected for serverId=$serverId")
             return
         }
 
@@ -582,13 +589,13 @@ class TalkService : Service() {
         val ssid = deviceData?.ssid ?: DEFAULT_SSID
         val dmrId = deviceData?.dmrId ?: userInfo.dmrId
 
-        Log.d(TAG, "sendTextMessage: serverId=$serverId, callsign=${userInfo.callsign}, text=${text.take(20)}")
+        AppLog.d(TAG, "sendTextMessage: serverId=$serverId, callsign=${userInfo.callsign}, text=${text.take(20)}")
         val sent = multiServerManager.sendTextMessage(serverId, userInfo.callsign, text, ssid, dmrId)
 
         if (sent) {
             addOwnMessage(serverId, userInfo.callsign, ssid, text, MessageStore.MessageType.TEXT)
         } else {
-            Log.e(TAG, "sendTextMessage: failed to send message for serverId=$serverId")
+            AppLog.e(TAG, "sendTextMessage: failed to send message for serverId=$serverId")
         }
     }
 
@@ -756,7 +763,7 @@ class TalkService : Service() {
                         .filter { !it.isOnline }
                         .forEach { conn ->
                             savedServers.find { it.id == conn.serverId }?.let { config ->
-                                Log.d(TAG, "Network restored, reconnecting: ${config.name}")
+                                AppLog.d(TAG, "Network restored, reconnecting: ${config.name}")
                                 connectToServer(config)
                             }
                         }
@@ -786,7 +793,7 @@ class TalkService : Service() {
 
                 override fun onPttReleased() = stopTransmitting()
                 override fun onPttLongPress() {
-                    Log.d(TAG, "PTT long press detected")
+                    AppLog.d(TAG, "PTT long press detected")
                 }
             },
             pttKey = effectivePttKey,
@@ -826,7 +833,7 @@ class TalkService : Service() {
                     )
                     pttBroadcastReceivers.add(receiver)
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to register broadcast: $action", e)
+                    AppLog.e(TAG, "Failed to register broadcast: $action", e)
                 }
             }
         }
@@ -848,7 +855,7 @@ class TalkService : Service() {
             @Suppress("DEPRECATION")
             audioManager.registerMediaButtonEventReceiver(componentName)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to register media button receiver", e)
+            AppLog.e(TAG, "Failed to register media button receiver", e)
         }
     }
 
@@ -910,9 +917,7 @@ class TalkService : Service() {
         notificationManager.notify(NOTIFICATION_ID, notification)
     }
 
-    private fun formatTimestamp(): String = synchronized(timestampFormat) {
-        timestampFormat.format(Date())
-    }
+    private fun formatTimestamp(): String = TimeFormat.hhmmss()
 
     /** 统一构造本台发出的消息（文本/位置），消除重复的 Message 构建代码 */
     private fun addOwnMessage(

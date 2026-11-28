@@ -6,7 +6,7 @@ import android.media.AudioFormat
 import android.media.AudioManager as AndroidAudioManager
 import android.media.AudioTrack
 import android.os.Process
-import android.util.Log
+import com.ham78.app.util.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -99,7 +99,7 @@ class AudioPlayer(private val context: Context) {
                 audioManager?.isSpeakerphoneOn = true
                 audioManager?.mode = AndroidAudioManager.MODE_NORMAL
             } catch (e: Exception) {
-                Log.w(TAG, "Speakerphone setup skipped: ${e.message}")
+                AppLog.w(TAG, "Speakerphone setup skipped: ${e.message}")
             }
 
             val bufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
@@ -123,7 +123,7 @@ class AudioPlayer(private val context: Context) {
                 .build()
 
             if (audioTrack?.state != AudioTrack.STATE_INITIALIZED) {
-                Log.e(TAG, "AudioTrack not initialized")
+                AppLog.e(TAG, "AudioTrack not initialized")
                 audioTrack?.release()
                 audioTrack = null
                 return false
@@ -138,10 +138,10 @@ class AudioPlayer(private val context: Context) {
                 playbackLoop()
             }
 
-            Log.d(TAG, "Playback started, speaker on")
+            AppLog.d(TAG, "Playback started, speaker on")
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Start playback failed", e)
+            AppLog.e(TAG, "Start playback failed", e)
             isPlaying.set(false)
             try { audioTrack?.release() } catch (_: Exception) {}
             audioTrack = null
@@ -157,7 +157,7 @@ class AudioPlayer(private val context: Context) {
             playJob = null
             _currentPlayingClipId.value = null
         } catch (e: Exception) {
-            Log.e(TAG, "Pause playback error", e)
+            AppLog.e(TAG, "Pause playback error", e)
         }
     }
 
@@ -174,7 +174,7 @@ class AudioPlayer(private val context: Context) {
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Resume playback error", e)
+            AppLog.e(TAG, "Resume playback error", e)
         }
     }
 
@@ -192,12 +192,12 @@ class AudioPlayer(private val context: Context) {
                 release()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Stop playback error", e)
+            AppLog.e(TAG, "Stop playback error", e)
         }
         audioTrack = null
         audioQueue.clear()
 
-        Log.d(TAG, "Playback stopped")
+        AppLog.d(TAG, "Playback stopped")
     }
 
     fun playAudio(pcmData: ByteArray) {
@@ -233,7 +233,7 @@ class AudioPlayer(private val context: Context) {
         val track = try {
             buildTrack()
         } catch (e: Exception) {
-            Log.e(TAG, "Replay track create failed", e)
+            AppLog.e(TAG, "Replay track create failed", e)
             null
         } ?: return
 
@@ -255,7 +255,7 @@ class AudioPlayer(private val context: Context) {
                 val tailMs = track.bufferSizeInFrames * 1000L / SAMPLE_RATE
                 try { Thread.sleep(tailMs.coerceAtMost(150)) } catch (_: InterruptedException) {}
             } catch (e: Exception) {
-                Log.e(TAG, "Replay playback error", e)
+                AppLog.e(TAG, "Replay playback error", e)
             } finally {
                 try { track.stop() } catch (_: Exception) {}
                 try { track.release() } catch (_: Exception) {}
@@ -323,7 +323,7 @@ class AudioPlayer(private val context: Context) {
         try {
             audioTrack?.setVolume(clampedVolume)
         } catch (e: Exception) {
-            Log.e(TAG, "Set volume failed", e)
+            AppLog.e(TAG, "Set volume failed", e)
         }
     }
 
@@ -387,7 +387,7 @@ class AudioPlayer(private val context: Context) {
                 break
             } catch (e: Exception) {
                 if (isPlaying.get()) {
-                    Log.e(TAG, "Playback error", e)
+                    AppLog.e(TAG, "Playback error", e)
                 }
             }
         }

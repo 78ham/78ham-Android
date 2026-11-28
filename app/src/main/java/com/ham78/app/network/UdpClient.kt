@@ -1,6 +1,6 @@
 package com.ham78.app.network
 
-import android.util.Log
+import com.ham78.app.util.AppLog
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +61,13 @@ class UdpClient {
     private var reconnectAttempts = 0
     private var lastSendWarnTime = 0L
 
+    /**
+     * 最近一次收到服务器数据包的时刻（毫秒）。
+     * 0 = 本次连接还没收到任何包。UI 的链路指示条用它算「新鲜度」，
+     * 这是 TCP/UDP 层真实可达的指标 —— 本 App 没有射频前端，谈不上 RSSI。
+     */
+    val lastInboundMs: Long get() = lastPacketTime
+
     interface PacketListener {
         fun onPacketReceived(packet: Nrl21Protocol.Packet)
         fun onError(error: String)
@@ -76,8 +83,23 @@ class UdpClient {
         call: String,
         ssidVal: Int = 179,
         devModelVal: Int = 101
+    ): Boolean = connectInternal(serverHost, port, id, call, ssidVal, devModelVal, caller = null)
+
+    /**
+     * @param caller 发起本次 connect 的协程（重连 / 慢探测自身）。
+     *   disconnectInternal 必须跳过取消这个 Job：connect() 会先走 disconnectInternal，
+     *   如果连调用者一起 cancel，重连协程刚起步就自杀，状态永远停在 RECONNECTING。
+     */
+    private fun connectInternal(
+        serverHost: String,
+        port: Int,
+        id: Int,
+        call: String,
+        ssidVal: Int,
+        devModelVal: Int,
+        caller: Job?
     ): Boolean {
-        disconnectInternal(clearState = false)
+        disconnectInternal(clearState = false, caller = caller)
 
         return try {
             this.dmrId = id
@@ -107,10 +129,10 @@ class UdpClient {
             startConnectionMonitor(clientScope)
 
             _connectionState.value = ConnectionState.CONNECTED
-            Log.d(TAG, "Connected to $serverHost:$port (DMR:$dmrId)")
+            AppLog.d(TAG, "Connected to $serverHost:$port (DMR:$dmrId)")
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Connection failed", e)
+            AppLog.e(TAG, "Connection failed", e)
             _connectionState.value = ConnectionState.DISCONNECTED
             packetListener?.onError("连接失败: ${e.message}")
             false
@@ -119,20 +141,18 @@ class UdpClient {
 
     fun disconnect() = disconnectInternal(clearState = true)
 
-    private fun disconnectInternal(clearState: Boolean) {
+    /**
+     * @param caller 发起本次断开/重连的协程。为 null 表示外部主动断开，全部取消；
+     *   重连/慢探测传入自身 Job，则保留该 Job 继续跑。
+     */
+    private fun disconnectInternal(clearState: Boolean, caller: Job? = null) {
         isRunning.set(false)
 
-        receiveJob?.cancel()
-        heartbeatJob?.cancel()
-        monitorJob?.cancel()
-        reconnectJob?.cancel()
-        slowProbeJob?.cancel()
-
-        receiveJob = null
-        heartbeatJob = null
-        monitorJob = null
-        reconnectJob = null
-        slowProbeJob = null
+        if (receiveJob !== caller) { receiveJob?.cancel(); receiveJob = null }
+        if (heartbeatJob !== caller) { heartbeatJob?.cancel(); heartbeatJob = null }
+        if (monitorJob !== caller) { monitorJob?.cancel(); monitorJob = null }
+        if (reconnectJob !== caller) { reconnectJob?.cancel(); reconnectJob = null }
+        if (slowProbeJob !== caller) { slowProbeJob?.cancel(); slowProbeJob = null }
 
         try { socket?.close() } catch (_: Exception) { }
         socket = null
@@ -140,23 +160,23 @@ class UdpClient {
 
         if (clearState) {
             _connectionState.value = ConnectionState.DISCONNECTED
-            Log.d(TAG, "Disconnected")
+            AppLog.d(TAG, "Disconnected")
         }
     }
 
     fun sendPacket(packet: ByteArray): Boolean {
         val address = serverAddress ?: return false.also {
-            Log.e(TAG, "sendPacket: serverAddress is null")
+            AppLog.e(TAG, "sendPacket: serverAddress is null")
         }
         val sock = socket ?: return false.also {
-            Log.e(TAG, "sendPacket: socket is null")
+            AppLog.e(TAG, "sendPacket: socket is null")
         }
 
         return try {
             sock.send(DatagramPacket(packet, packet.size, address, serverPort))
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Send failed", e)
+            AppLog.e(TAG, "Send failed", e)
             packetListener?.onError("发送失败: ${e.message}")
             false
         }
@@ -167,7 +187,7 @@ class UdpClient {
         val now = System.currentTimeMillis()
         if (now - lastSendWarnTime > 2000) {
             lastSendWarnTime = now
-            Log.w(TAG, message)
+            AppLog.w(TAG, message)
         }
     }
 
@@ -223,7 +243,7 @@ class UdpClient {
                     break
                 } catch (e: Exception) {
                     if (isRunning.get()) {
-                        Log.e(TAG, "Receive error", e)
+                        AppLog.e(TAG, "Receive error", e)
                     }
                 }
             }
@@ -242,7 +262,7 @@ class UdpClient {
                 } catch (_: CancellationException) {
                     break
                 } catch (e: Exception) {
-                    Log.e(TAG, "Heartbeat error", e)
+                    AppLog.e(TAG, "Heartbeat error", e)
                 }
             }
         }
@@ -254,7 +274,7 @@ class UdpClient {
                 try {
                     val now = System.currentTimeMillis()
                     if (now - lastPacketTime > CONNECTION_TIMEOUT_MS) {
-                        Log.w(TAG, "Connection timeout - no packets for ${now - lastPacketTime}ms")
+                        AppLog.w(TAG, "Connection timeout - no packets for ${now - lastPacketTime}ms")
                         packetListener?.onConnectionLost()
                         handleTimeout()
                         break
@@ -263,7 +283,7 @@ class UdpClient {
                 } catch (_: CancellationException) {
                     break
                 } catch (e: Exception) {
-                    Log.e(TAG, "Monitor error", e)
+                    AppLog.e(TAG, "Monitor error", e)
                 }
             }
         }
@@ -275,7 +295,7 @@ class UdpClient {
             _connectionState.value = ConnectionState.RECONNECTING
             val backoff = (INITIAL_RECONNECT_DELAY_MS * (1 shl (reconnectAttempts - 1)))
                 .coerceAtMost(MAX_RECONNECT_DELAY_MS)
-            Log.d(TAG, "Attempting reconnect ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS) in ${backoff}ms")
+            AppLog.d(TAG, "Attempting reconnect ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS) in ${backoff}ms")
             delay(backoff)
             reconnect()
         } else {
@@ -283,19 +303,20 @@ class UdpClient {
             // 转入低频探测——每 60 秒试一次重建 socket，网络恢复（回前台/Wi-Fi 唤醒）
             // 后最多 60 秒内自动回到在线。原逻辑直接 disconnect()，掉后台超过几分钟
             // 就永远离线，必须手动重开 app。
-            Log.w(TAG, "Max reconnect attempts reached, entering slow keepalive probing")
+            AppLog.w(TAG, "Max reconnect attempts reached, entering slow keepalive probing")
             _connectionState.value = ConnectionState.RECONNECTING
             // 慢速探测放独立协程：不占用 monitorJob，便于单独取消与状态可见。
             // 生命周期：connect() 成功后本协程自行退出；disconnect()/reconnect 成功
             // 路径也会显式 cancel（reconnect 里做），保证同一时刻只有一个探测在跑
             slowProbeJob?.cancel()
             slowProbeJob = clientScope.launch {
+                val self = coroutineContext[Job]
                 while (isRunning.get() && clientScope.isActive) {
                     delay(SLOW_PROBE_INTERVAL_MS)
                     if (!isRunning.get() || !clientScope.isActive) return@launch
-                    Log.d(TAG, "Slow keepalive probe")
-                    if (connect(serverHost, serverPort, dmrId, callsign, ssid, devModel)) {
-                        Log.d(TAG, "Reconnected via slow probe")
+                    AppLog.d(TAG, "Slow keepalive probe")
+                    if (connectInternal(serverHost, serverPort, dmrId, callsign, ssid, devModel, caller = self)) {
+                        AppLog.d(TAG, "Reconnected via slow probe")
                         return@launch
                     }
                 }
@@ -306,12 +327,20 @@ class UdpClient {
     private fun reconnect() {
         if (reconnectJob?.isActive == true) return
         reconnectJob = clientScope.launch {
-            if (connect(serverHost, serverPort, dmrId, callsign, ssid, devModel)) {
-                // 慢探测还挂着的话立刻停：它周期性调 connect()，成功后会把
-                // 刚建好的 socket 再关一次重建，语音流直接被打断
-                slowProbeJob?.cancel()
-                slowProbeJob = null
-                Log.d(TAG, "Reconnected successfully")
+            val self = coroutineContext[Job]
+            try {
+                if (connectInternal(serverHost, serverPort, dmrId, callsign, ssid, devModel, caller = self)) {
+                    // 慢探测还挂着的话立刻停：它周期性调 connect()，成功后会把
+                    // 刚建好的 socket 再关一次重建，语音流直接被打断
+                    if (slowProbeJob !== self) {
+                        slowProbeJob?.cancel()
+                        slowProbeJob = null
+                    }
+                    AppLog.d(TAG, "Reconnected successfully")
+                }
+            } finally {
+                // 重连协程自己结束，清掉引用，下一次超时才能再起一轮
+                if (reconnectJob === self) reconnectJob = null
             }
         }
     }

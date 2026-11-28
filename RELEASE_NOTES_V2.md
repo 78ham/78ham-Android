@@ -1,5 +1,9 @@
 # 78HAM v2 完整改进说明
 
+> **文档说明**：本文是 V2 时期的历史记录。`MessageScreen.kt` 已移除，内容并入
+> `ui/screens/PttScreen.kt`；`VoiceService.kt` 在仓库中不存在，对讲逻辑位于
+> `service/TalkService.kt`。
+
 ## 🎉 编译成功
 
 ```

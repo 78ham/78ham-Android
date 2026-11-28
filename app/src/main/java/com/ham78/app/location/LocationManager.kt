@@ -4,7 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
-import android.util.Log
+import com.ham78.app.util.AppLog
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
@@ -51,7 +51,7 @@ class LocationManager(private val context: Context) {
 
             when {
                 location != null -> {
-                    Log.d(TAG, "获取位置成功: ${location.latitude}, ${location.longitude}")
+                    AppLog.d(TAG, "获取位置成功: ${location.latitude}, ${location.longitude}")
                     Result.success(location.latitude to location.longitude)
                 }
                 else -> getLastKnownLocation()?.let { Result.success(it) }
@@ -59,7 +59,7 @@ class LocationManager(private val context: Context) {
                     ?: Result.failure(Exception("无法获取位置"))
             }
         } catch (e: Exception) {
-            Log.e(TAG, "获取位置失败: ${e.message}")
+            AppLog.e(TAG, "获取位置失败: ${e.message}")
             getLastKnownLocation()?.let { Result.success(it) }
                 ?: getSystemLocationFallback()?.let { Result.success(it) }
                 ?: Result.failure(e)

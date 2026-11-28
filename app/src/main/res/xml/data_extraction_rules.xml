@@ -3,5 +3,7 @@
     <cloud-backup>
         <include domain="sharedpref" path="."/>
         <exclude domain="sharedpref" path="device.xml"/>
+        <!-- 加密 prefs 的密钥在 Keystore 中不可迁移，备份密文无意义且恢复后无法解密 -->
+        <exclude domain="sharedpref" path="ham78_settings.xml"/>
     </cloud-backup>
 </data-extraction-rules>

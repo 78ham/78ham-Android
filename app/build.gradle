@@ -3,14 +3,34 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
-// 签名口令放在 signing.properties（gitignore 里排除），不进仓库。
-// 文件缺失时 release 仍能构建，只是产出未签名的 APK —— 避免 CI/新机器直接失败。
+// 签名材料有两种来源，环境变量优先：
+//   1) CI：GitHub Actions 从 Secrets 注入 RELEASE_* 环境变量，密钥不落盘到仓库；
+//   2) 本地：signing.properties（gitignore 排除）。
+// 两者都没有时 release 仍能构建，只是产出未签名 APK —— 避免新机器/PR 直接构建失败。
 def signingPropsFile = rootProject.file('signing.properties')
 def signingProps = new Properties()
 if (signingPropsFile.exists()) {
     signingPropsFile.withInputStream { signingProps.load(it) }
 }
-def hasSigning = signingProps.containsKey('RELEASE_STORE_FILE')
+
+def envOrProp = { String envName, String propName ->
+    def v = System.getenv(envName)
+    if (v == null || v.trim().isEmpty()) v = signingProps[propName]
+    return v == null ? null : v.trim()
+}
+
+def storeFilePath  = envOrProp('RELEASE_STORE_FILE', 'RELEASE_STORE_FILE')
+def storePasswordV = envOrProp('RELEASE_STORE_PASSWORD', 'RELEASE_STORE_PASSWORD')
+def keyAliasV      = envOrProp('RELEASE_KEY_ALIAS', 'RELEASE_KEY_ALIAS')
+def keyPasswordV   = envOrProp('RELEASE_KEY_PASSWORD', 'RELEASE_KEY_PASSWORD')
+
+// 四项齐了才算可签名，缺一项就走未签名分支，避免半个配置导致莫名其妙的报错
+def hasSigning = storeFilePath && storePasswordV && keyAliasV && keyPasswordV
+if (hasSigning) {
+    logger.lifecycle("Signing: enabled (${storeFilePath})")
+} else {
+    logger.lifecycle("Signing: disabled -> release APK will be unsigned")
+}
 
 android {
     namespace 'com.ham78.app'
@@ -32,10 +52,10 @@ android {
     signingConfigs {
         if (hasSigning) {
             release {
-                storeFile rootProject.file(signingProps['RELEASE_STORE_FILE'])
-                storePassword signingProps['RELEASE_STORE_PASSWORD']
-                keyAlias signingProps['RELEASE_KEY_ALIAS']
-                keyPassword signingProps['RELEASE_KEY_PASSWORD']
+                storeFile rootProject.file(storeFilePath)
+                storePassword storePasswordV
+                keyAlias keyAliasV
+                keyPassword keyPasswordV
             }
         }
     }

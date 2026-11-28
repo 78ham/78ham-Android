@@ -13,3 +13,8 @@
 *.aab
 .kotlin/
 .vscode/
+
+# Signing materials: private key and passwords must never be committed
+/signing.properties
+*.jks
+*.keystore

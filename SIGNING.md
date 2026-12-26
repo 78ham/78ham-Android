@@ -67,7 +67,7 @@ keytool -list -v -keystore app/78ham-release.jks -storepass '你的口令'
 
 1. **keystore 丢了就永远无法升级**。Android 只认签名证书，换 key 后已安装用户必须卸载重装，Play 商店也不允许覆盖。至少留两份异地备份（离线 U 盘 / 私密网盘）。
 2. **口令别写进仓库**。`signing.properties` 和 `*.jks` 已在 `.gitignore` 里；如果误提交，`git rm --cached` 之后还要**换 key**，因为历史里已经有密文了。
-3. **versionCode 只增不减**。升级包被拒最常见的原因就是 `versionCode` 没涨。当前是 `9` / `1.2.1`。
+3. **versionCode 只增不减**。升级包被拒最常见的原因就是 `versionCode` 没涨。当前是 `10` / `2.0.0`。
 
 ## 五、CI / 其他机器上构建
 

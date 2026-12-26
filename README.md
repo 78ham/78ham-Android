@@ -2,34 +2,42 @@
 
 78HAM 对讲机客户端 — 基于 Android 的业余无线电网络对讲应用，兼容手台设备。
 
-基于项目：
+本客户端基于以下项目开发。
 - [hicaoc/nrllink](https://github.com/hicaoc/nrllink) — NRLLink 服务端
 - [hicaoc/nrllink-mp](https://github.com/hicaoc/nrllink-mp) — NRLLink 微信小程序客户端
+
+## 界面预览
+
+| 接收语音 | 按住发射 | 多服务器频道 |
+|:--:|:--:|:--:|
+| <img src="docs/images/receive.jpg" width="230" alt="接收中的频道、呼号和语音回放"> | <img src="docs/images/transmit.jpg" width="230" alt="按住对讲时的发射状态与计时"> | <img src="docs/images/channels.jpg" width="230" alt="按服务器分组的频道与只听入口"> |
+
+以上为 Android 模拟器截图，使用测试数据。矮屏会压缩页头，横屏可并排查看消息与对讲键。
 
 ## 功能特性
 
 - **PTT 对讲** — 按住说话，支持息屏启麦
 - **实体按键适配** — 兼容手台设备，目前支持和对讲 D12，其他设备暂无
 - **语音编码** — 支持 G711 / Opus 编码格式
-- **频道/房间** — 支持多服务器多房间：每个服务器可加入一个房间（可发可收），并可同时收听其他服务器的多个房间（只收不发）
+- **频道/房间** — 同时连接多台服务器。当前频道可收发，其他服务器各可选择一个只听频道。
 - **CW（摩尔斯电码）** — 文本转 CW 音频发送，速度 5–35 WPM 可调
 - **DTMF** — 双音多频发送，用于中继台控制命令
-- **SSTV** — 图片转 Robot36 慢扫描电视信号发送（320×240，36 秒）
+- **SSTV** — 先预览再确认发送 Robot36 图片（320×240，含前导信号约 37 秒）
 - **文字播报（TTS）** — 输入文字合成为语音发射
-- **录音发送** — 本机录音最长 60 秒，录完直接发射
+- **录音发送** — 本机录音最长 60 秒，可选择发送或取消
 - **尾音（Roger Beep）** — 松开 PTT 自动追加结束提示音（经典/K 字/双音/Quindar）
 - **定时播报** — 定时用 TTS 自动播报设定文字（每分钟/每 5/15 分钟/每天定时）
 - **PTT 按键自定义** — 可映射实体按键为 PTT
-- **开机自启** — 支持开机后台自动连接
+- **开机自启** — 在系统允许的情况下开机自动连接
 - **前台服务** — 保持后台稳定运行
 
 ## 技术栈
 
-- **语言**: Kotlin
-- **UI**: Jetpack Compose + Material 3
-- **最低 SDK**: Android 6.0 (API 23)
-- **目标 SDK**: Android 13 (API 33)
-- **构建工具**: Gradle + AGP 9.2.0
+- **语言** Kotlin
+- **UI** Jetpack Compose + Material 3
+- **最低 SDK** Android 6.0 (API 23)
+- **目标 SDK** Android 15 (API 35)
+- **构建工具** Gradle 9.4.1 + AGP 9.2.0
 
 ## 项目结构
 
@@ -47,11 +55,12 @@ app/src/main/java/com/ham78/app/
 
 ## 使用说明
 
-1. 启动应用后进入登录界面
-2. 使用在 nrl 小程序注册的用户名和密码登录
-3. 填写你注册的服务器地址
-4. 登录后进入主界面，选择房间即可开始对讲
-5. 按住 PTT 按钮说话，松开结束
+1. 输入服务器地址和 NRL 账号，或使用服务器提供的统一认证。选择“稍后连接”也可以在服务器页添加账号。
+2. 点击顶部频道名快速换台，或在“频道”页按名称、编号搜索。点击“只听”可收听另一台服务器，不会切换发射目标。
+3. 第一次发话时点击“启用麦克风”并授权。确认当前服务器和频道，按住底部话键开始发射，松手或移出按键结束。
+4. 轻点语音条回放，再点停止。重启后保留消息记录，音频仅在内存中缓存，已失效的片段会显示“语音已过期”。
+5. “工具”可发送 CW、DTMF、SSTV、文字播报和录音。“位置”会先提示接收频道。超窄屏可从“更多操作”打开这些入口。
+6. 点击齿轮进入设置，修改音频、按键等选项后点击“保存设置”。定时播报的新增、编辑和删除会立即保存。
 
 ## 物理按键适配列表
 
@@ -105,9 +114,9 @@ adb shell getprop ro.hardware
 
 ### 环境要求
 
-- Android Studio Ladybug 或更高版本
-- JDK 8+
-- Android SDK 35
+- JDK 21，与仓库 Gradle Daemon 和 CI 配置保持一致
+- Android SDK Platform 35 和 Build Tools 36.0.0
+- 使用 Android Studio 时请选择支持 AGP 9.2.0 的版本
 
 ### 步骤
 
@@ -129,15 +138,26 @@ adb shell getprop ro.hardware
 ./gradlew assembleDebug
 ```
 
-生成的 APK 位于 `app/build/outputs/apk/debug/`。
+调试包为 `app/build/outputs/apk/debug/app-debug.apk`。Release 签名见 [SIGNING.md](SIGNING.md)。
+
+### 测试
+
+```bash
+./gradlew testDebugUnitTest lintDebug
+# 连接测试设备或启动模拟器后运行
+./gradlew connectedDebugAndroidTest
+```
+
+Compose 测试使用本地数据和回调，无需真实电台账号。实体按键、扬声器与实际网络收发仍需在目标设备上验证。
 
 ## 权限说明
 
 | 权限 | 用途 |
 |------|------|
 | `RECORD_AUDIO` | 录制语音 |
+| `ACCESS_FINE_LOCATION`、`ACCESS_COARSE_LOCATION` | 仅在确认分享位置后申请 |
 | `INTERNET` | 网络通信 |
-| `FOREGROUND_SERVICE` | 后台对讲服务 |
+| `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MICROPHONE` | 后台对讲服务 |
 | `WAKE_LOCK` | 息屏保持连接 |
 | `RECEIVE_BOOT_COMPLETED` | 开机自启 |
 | `POST_NOTIFICATIONS` | 通知提醒 |

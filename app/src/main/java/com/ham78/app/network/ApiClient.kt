@@ -290,9 +290,13 @@ object ApiClient {
         val response = makeRequest(url, "GET", serverHost = host)
         val map = parseJson(response)
         if (getCode(map) != SUCCESS_CODE) throw ApiException(getMessage(map, "获取设备列表失败"))
-        val data = map["data"] as? Map<*, *> ?: emptyMap<String, Any>()
-        val items = (data["items"] as? Map<*, *>) ?: data
-        items.values.mapNotNull { item ->
+        val data = map["data"]
+        val items = when (val raw = (data as? Map<*, *>)?.get("items") ?: data) {
+            is Map<*, *> -> raw.values
+            is List<*> -> raw
+            else -> emptyList<Any>()
+        }
+        items.mapNotNull { item ->
             (item as? Map<*, *>)?.let { parseManagedDevice(it) }
         }.sortedByDescending { if (it.isOnline) 1 else 0 }
     }
@@ -416,6 +420,8 @@ object ApiClient {
     ): Result<T> = withContext(Dispatchers.IO) {
         try {
             Result.success(block(serverHost ?: ""))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: ApiException) {
             AppLog.w(TAG, "API error: ${e.message}")
             Result.failure(e)
@@ -430,10 +436,11 @@ object ApiClient {
      * 只有用户在"添加服务器"或登录页显式输入 http:// 并确认后，才允许明文连接
      * （登录响应里的 token 和密码会明文过网，仅限自建/内网服务器使用）。
      */
-    private fun normalizeUrl(host: String): String = when {
-        host.startsWith("http://", ignoreCase = true) -> host
-        host.startsWith("https://", ignoreCase = true) -> host
-        else -> "https://$host"
+    private fun normalizeUrl(host: String): String {
+        val address = host.trim().trimEnd('/')
+        return if (address.startsWith("http://", true) || address.startsWith("https://", true)) {
+            address
+        } else "https://$address"
     }
 
     private fun makeRequest(

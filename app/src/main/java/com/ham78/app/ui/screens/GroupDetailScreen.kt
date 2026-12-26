@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,9 +39,10 @@ fun GroupDetailScreen(serverHost: String, groupId: Int, groupName: String) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
+    var retry by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val colors = hamFieldColors()
 
-    LaunchedEffect(serverHost, groupId) {
+    LaunchedEffect(serverHost, groupId, retry) {
         loading = true
         val result = ApiClient.getGroup(serverHost, groupId)
         loading = false
@@ -74,6 +76,10 @@ fun GroupDetailScreen(serverHost: String, groupId: Int, groupName: String) {
             CircularProgressIndicator(color = BrandPurple, modifier = Modifier.padding(top = 24.dp))
         } else if (error.isNotEmpty()) {
             Text(error, color = TextSecondary, modifier = Modifier.padding(top = 16.dp))
+            TextButton(onClick = { retry++ }) { Text("重试") }
+        } else if (shown.isEmpty()) {
+            Text(if (query.isBlank()) "暂无成员" else "未找到匹配的设备",
+                color = TextSecondary, modifier = Modifier.padding(top = 16.dp))
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(shown, key = { "${it.callsign}-${it.ssid}" }) { device ->

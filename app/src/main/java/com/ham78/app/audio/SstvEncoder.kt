@@ -58,7 +58,7 @@ object SstvEncoder {
 
     /**
      * 把 320×240 ARGB 像素数组编码为 Robot36 音频 PCM。
-     * 8kHz 采样下约 576KB，按 20ms 帧约 2880 个 UDP 包（transmitPcm 按节奏发）。
+     * 8kHz 采样，含前导和 VIS 共 36.91 秒，按 20ms 帧共 1846 个 UDP 包。
      */
     fun encodeRobot36(pixels: IntArray, width: Int, height: Int): ByteArray {
         require(pixels.size >= width * height) { "像素数组大小不足: ${pixels.size} < ${width * height}" }

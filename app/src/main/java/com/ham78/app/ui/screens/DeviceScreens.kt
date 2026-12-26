@@ -33,10 +33,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ham78.app.R
 import com.ham78.app.network.ApiClient
 import com.ham78.app.network.AtCatalog
 import com.ham78.app.network.AtCommand
@@ -90,6 +92,10 @@ fun MyDevicesScreen(
             Text(error, color = TextSecondary)
             TextButton(onClick = { scope.launch { reload() } }) { Text("重试", color = BrandPurple) }
         }
+        if (!loading && error.isBlank() && devices.isEmpty()) {
+            Text("当前账号暂无设备", color = TextSecondary, fontSize = 15.sp)
+            TextButton(onClick = { scope.launch { reload() } }) { Text("刷新") }
+        }
         devices.forEach { dev ->
             val kind = AtCatalog.manageKind(dev.devModel)
             val canAt = dev.hasAt || kind == "at" || kind == "at-legacy"
@@ -98,6 +104,7 @@ fun MyDevicesScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
                             dev.name.ifBlank { "${dev.callsign}-${dev.ssid}" },
+                            modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
@@ -110,7 +117,8 @@ fun MyDevicesScreen(
                         ?: dev.parm["local_ipaddr"]?.toString()?.takeIf { it.isNotEmpty() }
                     if (!ip.isNullOrEmpty()) Text("IP $ip", color = TextSecondary, fontSize = 12.sp)
                     if (dev.version.isNotEmpty()) Text(dev.version, color = TextSecondary, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (canAt) {
                             TextButton(onClick = { onOpenAt(dev) }) { Text("AT 指令", color = BrandPurple) }
                         }
@@ -118,7 +126,7 @@ fun MyDevicesScreen(
                             TextButton(onClick = { onOpenSettings(dev) }) { Text("设备设置", color = BrandPurple) }
                         }
                         TextButton(onClick = { picker = dev }) { Text("切换群组", color = TextSecondary) }
-                        if (!canAt) Text("该设备类型不支持远程配置", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                        if (!canAt) Text("该设备类型不支持远程配置", color = TextSecondary, fontSize = 12.sp)
                     }
                 }
             }
@@ -157,7 +165,7 @@ fun MyDevicesScreen(
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton(onClick = { picker = null }) { Text("取消") } }
+            dismissButton = { TextButton(onClick = { picker = null }) { Text(stringResource(R.string.cancel)) } }
         )
     }
 }
@@ -279,7 +287,7 @@ fun DeviceAtScreen(serverHost: String, seed: ApiClient.ManagedDevice) {
                     scope.launch { exec(cmd.key, cmd.actionValue) }
                 }) { Text("确定") }
             },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } }
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.cancel)) } }
         )
     }
 }
@@ -326,7 +334,7 @@ private fun AtRow(
                     colors = colors
                 )
                 TextButton(onClick = { if (!busy && draft.isNotBlank()) onRun(draft) }, enabled = !busy) {
-                    Text(if (busy) "..." else "保存", color = BrandPurple)
+                    Text(if (busy) "..." else stringResource(R.string.save), color = BrandPurple)
                 }
             }
         }

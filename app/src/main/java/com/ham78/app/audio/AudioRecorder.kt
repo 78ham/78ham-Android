@@ -8,7 +8,8 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import com.ham78.app.util.AppLog
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,16 +38,11 @@ class AudioRecorder(private val context: Context) {
         const val SAMPLES_PER_FRAME = SAMPLE_RATE * FRAME_MS / 1000
         const val BYTES_PER_FRAME = SAMPLES_PER_FRAME * 2
 
-        /**
-         * AudioRecord 单次 read 的块大小：读 4 帧再逐帧切开回调。
-         * 之前按单帧读，部分设备驱动返回的块大于请求值时，
-         * 调用方只取前 320 字节、其余整块丢弃 → 实时语音每秒丢一半以上的帧。
-         */
-        private const val READ_FRAMES = 4
+        private const val BUFFER_FRAMES = 8
 
         private fun getBufferSize(): Int {
             return AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-                .coerceAtLeast(BYTES_PER_FRAME * READ_FRAMES * 2)
+                .coerceAtLeast(BYTES_PER_FRAME * BUFFER_FRAMES)
         }
     }
 
@@ -66,6 +62,7 @@ class AudioRecorder(private val context: Context) {
 
     var audioDataListener: AudioDataListener? = null
 
+    @Synchronized
     fun startRecording(): Boolean {
         if (isRecording.get()) return true
 
@@ -78,7 +75,7 @@ class AudioRecorder(private val context: Context) {
         return try {
             val bufferSize = getBufferSize()
 
-            audioRecord = AudioRecord(
+            val device = AudioRecord(
                 MediaRecorder.AudioSource.MIC,
                 SAMPLE_RATE,
                 CHANNEL_CONFIG,
@@ -86,29 +83,34 @@ class AudioRecorder(private val context: Context) {
                 bufferSize
             )
 
-            if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+            audioRecord = device
+            if (device.state != AudioRecord.STATE_INITIALIZED) {
                 AppLog.e(TAG, "AudioRecord初始化失败")
                 audioRecord?.release()
                 audioRecord = null
                 return false
             }
 
+            device.startRecording()
+            check(device.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "未能打开麦克风" }
             isRecording.set(true)
             _isRecordingState.value = true
 
             recordJob = scope.launch(Dispatchers.IO + CoroutineName("AudioRecorder")) {
-                recordingLoop()
+                recordingLoop(device)
             }
 
             AppLog.d(TAG, "Recording started")
             true
         } catch (e: Exception) {
+            stopRecording()
             AppLog.e(TAG, "Start recording failed", e)
             audioDataListener?.onError("启动录音失败: ${e.message}")
             false
         }
     }
 
+    @Synchronized
     fun stopRecording() {
         isRecording.set(false)
         _isRecordingState.value = false
@@ -116,44 +118,36 @@ class AudioRecorder(private val context: Context) {
         recordJob?.cancel()
         recordJob = null
 
-        try {
-            audioRecord?.apply {
-                stop()
-                release()
-            }
-        } catch (e: Exception) {
-            AppLog.e(TAG, "Stop recording error", e)
-        }
+        val device = audioRecord
         audioRecord = null
-
-        AppLog.d(TAG, "Recording stopped")
+        try {
+            if (device?.recordingState == AudioRecord.RECORDSTATE_RECORDING) device.stop()
+        } catch (e: IllegalStateException) {
+            AppLog.e(TAG, "Stop recording error", e)
+        } finally {
+            device?.release()
+        }
     }
 
-    private suspend fun recordingLoop() {
-        // 一次读 4 帧，然后逐帧 20ms 切开回调：
-        // read 返回的字节数可能多于请求值（驱动差异），必须把整块都发出去，
-        // 任何截断都是丢语音。不加噪声门——微信小程序/桌面端都没有，
-        // 小声说话被 RMS 阈值整帧吞掉比环境噪音更伤对讲。
-        val block = ByteArray(BYTES_PER_FRAME * READ_FRAMES)
+    private suspend fun recordingLoop(device: AudioRecord) {
+        // 一个 read 对应一帧，短读时继续填满。只访问本次启动的录音对象。
         val frame = ByteArray(BYTES_PER_FRAME)
-
-        audioRecord?.startRecording()
-
-        while (isRecording.get()) {
-            try {
-                val read = audioRecord?.read(block, 0, block.size) ?: 0
-
-                var offset = 0
-                while (offset + BYTES_PER_FRAME <= read) {
-                    System.arraycopy(block, offset, frame, 0, BYTES_PER_FRAME)
-                    audioDataListener?.onAudioData(frame.copyOf(BYTES_PER_FRAME))
-                    offset += BYTES_PER_FRAME
+        var offset = 0
+        try {
+            while (currentCoroutineContext().isActive && isRecording.get()) {
+                val read = device.read(frame, offset, frame.size - offset)
+                if (!currentCoroutineContext().isActive || !isRecording.get()) break
+                check(read > 0) { "读取麦克风失败 ($read)" }
+                offset += read
+                if (offset == frame.size) {
+                    audioDataListener?.onAudioData(frame)
+                    offset = 0
                 }
-            } catch (e: CancellationException) {
-                break
-            } catch (e: Exception) {
-                if (isRecording.get()) {
-                    AppLog.e(TAG, "Recording error", e)
+            }
+        } catch (e: Exception) {
+            synchronized(this) {
+                if (audioRecord === device) {
+                    stopRecording()
                     audioDataListener?.onError("录音错误: ${e.message}")
                 }
             }

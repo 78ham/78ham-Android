@@ -63,9 +63,9 @@ class CallMonitor(
         }
         val base = when {
             serverHost.startsWith("http://", ignoreCase = true) ->
-                "ws://" + serverHost.removePrefix("http://").removePrefix("HTTP://")
+                "ws://" + serverHost.substringAfter("://")
             serverHost.startsWith("https://", ignoreCase = true) ->
-                "wss://" + serverHost.removePrefix("https://").removePrefix("HTTPS://")
+                "wss://" + serverHost.substringAfter("://")
             else -> "wss://$serverHost"
         }.trimEnd('/')
         val url = if (token.isNotEmpty()) {
@@ -187,6 +187,7 @@ class CallMonitor(
     }
 
     private fun publish(connected: Boolean) {
+        if (closed) return
         val prefix = "private:${myCallsign.uppercase()}:"
         val list = rooms.values.map { room ->
             val key = room.optString("room_key")

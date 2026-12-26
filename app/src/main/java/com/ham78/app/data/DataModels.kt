@@ -18,9 +18,27 @@ data class UserSettings(
     val pttKeyCode: Int = android.view.KeyEvent.KEYCODE_VOLUME_UP,
     val autoConnect: Boolean = false,
     val servers: List<ServerConfig> = emptyList(),
+    val preferredServerId: String = "",
     val rogerBeep: RogerBeepStyle = RogerBeepStyle.NONE,
     val broadcastSchedules: List<BroadcastSchedule> = emptyList()
 ) {
+    val hasSavedLogin: Boolean
+        get() = if (servers.isEmpty()) username.isNotBlank() && password.isNotEmpty()
+            else servers.any { it.hasCredentials }
+
+    /** 先恢复明确选择的发射目标，再回退到账户的主服务器。 */
+    fun initialServer(available: List<ServerConfig>): ServerConfig? {
+        val usable = available.filter { it.hasCredentials }
+        return usable.firstOrNull { it.id == preferredServerId && preferredServerId.isNotEmpty() }
+            ?: usable.firstOrNull { it.host == serverAddress && it.port == serverPort }
+            ?: usable.firstOrNull()
+    }
+
+    fun signedOut() = copy(
+        username = "", password = "", callsign = "", dmrId = 0, autoConnect = false, preferredServerId = "",
+        servers = servers.map { it.copy(password = "", authToken = null, autoConnect = false) }
+    )
+
     companion object {
         val DEFAULT = UserSettings()
     }
@@ -40,8 +58,17 @@ data class ServerConfig(
     // OIDC 没有密码。旧配置里没有这个字段，Gson 会把它留成 null
     val authToken: String? = null
 ) {
+    val hasCredentials: Boolean
+        get() = (username.isNotBlank() && password.isNotEmpty()) || !authToken.isNullOrBlank()
+
     val displayName: String
-        get() = name.ifEmpty { host }
+        get() = if (name.isBlank() || name == host) host.substringAfter("://") else name
+
+    /** 登录地址可能含协议、HTTP 端口和路径，UDP 解析只接受主机名。 */
+    val udpHost: String
+        get() = runCatching {
+            java.net.URI(if ("://" in host) host else "https://$host").host
+        }.getOrNull()?.removeSurrounding("[", "]") ?: host
 }
 
 /**

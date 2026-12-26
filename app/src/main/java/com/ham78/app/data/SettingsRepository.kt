@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.ham78.app.util.AppLog
 import android.view.KeyEvent
+import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.google.gson.Gson
@@ -110,6 +111,7 @@ class SettingsRepository(context: Context) {
             pttKeyCode = stored.getInt(KEY_PTT_KEY, KeyEvent.KEYCODE_VOLUME_UP),
             autoConnect = stored.getBoolean(KEY_AUTO_CONNECT, true),
             servers = loadServerList(),
+            preferredServerId = stored.getString(KEY_PREFERRED_SERVER, "").orEmpty(),
             rogerBeep = parseRogerBeep(stored.getString(KEY_ROGER_BEEP, null)),
             broadcastSchedules = loadSchedules()
         )
@@ -131,6 +133,7 @@ class SettingsRepository(context: Context) {
             putInt(KEY_PTT_KEY, settings.pttKeyCode)
             putBoolean(KEY_AUTO_CONNECT, settings.autoConnect)
             putString(KEY_SERVERS, gson.toJson(settings.servers))
+            putString(KEY_PREFERRED_SERVER, settings.preferredServerId)
             putString(KEY_ROGER_BEEP, settings.rogerBeep.name)
             putString(KEY_SCHEDULES, gson.toJson(settings.broadcastSchedules))
             apply()
@@ -139,7 +142,7 @@ class SettingsRepository(context: Context) {
     }
 
     fun clearSettings() {
-        prefs.edit().clear().apply()
+        prefs.edit { clear() }
         _settings.value = UserSettings.DEFAULT
     }
 
@@ -148,8 +151,14 @@ class SettingsRepository(context: Context) {
         return parseServerList(json)
     }
 
+    fun preferServer(serverId: String) {
+        if (serverId == _settings.value.preferredServerId) return
+        prefs.edit { putString(KEY_PREFERRED_SERVER, serverId) }
+        _settings.value = _settings.value.copy(preferredServerId = serverId)
+    }
+
     fun saveServerList(servers: List<ServerConfig>) {
-        prefs.edit().putString(KEY_SERVERS, gson.toJson(servers)).apply()
+        prefs.edit { putString(KEY_SERVERS, gson.toJson(servers)) }
         _settings.value = _settings.value.copy(servers = servers)
     }
 
@@ -161,9 +170,17 @@ class SettingsRepository(context: Context) {
     }
 
     fun removeServer(serverId: String) {
-        val servers = loadServerList().toMutableList()
-        servers.removeAll { it.id == serverId }
-        saveServerList(servers)
+        val settings = loadSettings()
+        val removed = settings.servers.firstOrNull { it.id == serverId } ?: return
+        val remaining = settings.servers.filterNot { it.id == serverId }
+        val preferred = settings.preferredServerId.takeUnless { it == serverId }.orEmpty()
+        // 移除主账号时同步清除旧版单服务器配置，防止重启后回退到已删除的账号。
+        if (removed.host == settings.serverAddress || remaining.isEmpty()) {
+            saveSettings(settings.copy(
+                username = "", password = "", callsign = "", dmrId = 0, servers = remaining,
+                preferredServerId = preferred
+            ))
+        } else saveSettings(settings.copy(servers = remaining, preferredServerId = preferred))
     }
 
     fun updateServer(server: ServerConfig) {
@@ -195,7 +212,7 @@ class SettingsRepository(context: Context) {
     }
 
     fun saveSchedules(schedules: List<BroadcastSchedule>) {
-        prefs.edit().putString(KEY_SCHEDULES, gson.toJson(schedules)).apply()
+        prefs.edit { putString(KEY_SCHEDULES, gson.toJson(schedules)) }
         _settings.value = _settings.value.copy(broadcastSchedules = schedules)
     }
 
@@ -244,6 +261,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_PTT_KEY = "ptt_key"
         private const val KEY_AUTO_CONNECT = "auto_connect"
         private const val KEY_SERVERS = "servers"
+        private const val KEY_PREFERRED_SERVER = "preferred_server"
         private const val KEY_ROGER_BEEP = "roger_beep"
         private const val KEY_SCHEDULES = "broadcast_schedules"
 

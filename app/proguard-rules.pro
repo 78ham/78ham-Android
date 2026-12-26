@@ -10,6 +10,8 @@
 -keep class com.ham78.app.data.** { *; }
 -keep class com.ham78.app.network.ApiClient$* { *; }
 -keep class com.ham78.app.network.ServerConnection { *; }
+-keep class com.ham78.app.network.MessageStore$TextMessage { *; }
+-keep enum com.ham78.app.network.MessageStore$MessageType { *; }
 -keep class com.ham78.app.network.LiveSpeaker { *; }
 -keep class com.ham78.app.network.OnlineDevice { *; }
 -keep class com.ham78.app.network.Nrl21Protocol$* { *; }

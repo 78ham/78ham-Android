@@ -30,6 +30,7 @@ import com.ham78.app.data.ServerConfig
 import com.ham78.app.data.SettingsRepository
 import com.ham78.app.location.LocationManager
 import com.ham78.app.network.ApiClient
+import com.ham78.app.network.ConnectionState
 import com.ham78.app.network.MessageStore
 import com.ham78.app.network.MultiServerManager
 import com.ham78.app.network.NetworkMonitor
@@ -40,6 +41,7 @@ import com.ham78.app.ptt.PttButtonReceiver
 import com.ham78.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -49,6 +51,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,6 +105,7 @@ class TalkService : Service() {
     private val _isLoggedIn = MutableStateFlow(false)
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
+    val sendingSignal: StateFlow<String?> get() = multiServerManager.sendingSignal
     val transmittingState: StateFlow<Boolean> get() = multiServerManager.transmittingState
     val receivingState: StateFlow<Boolean> get() = multiServerManager.receivingState
     val liveSpeakers: StateFlow<Map<String, com.ham78.app.network.LiveSpeaker>> get() = multiServerManager.liveSpeakers
@@ -126,6 +132,8 @@ class TalkService : Service() {
         setupMessageCallbacks()
         setupServerStateListener()
         setupSettingsListener()
+        // 绑定后即可收听和发文字。麦克风获批后再升为前台服务，不重复登录。
+        serviceScope.launch { autoConnectAllServers() }
         setupNetworkMonitor()
         setupPttButtonReceiver()
         createNotificationChannel()
@@ -147,11 +155,11 @@ class TalkService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        isRunning = true
-        acquireKeepAliveLocks()
-
-        serviceScope.launch { autoConnectAllServers() }
-        startScheduleWatcher()
+        if (!isRunning) {
+            isRunning = true
+            watchConnectedServers()
+            startScheduleWatcher()
+        }
 
         return START_STICKY
     }
@@ -165,8 +173,7 @@ class TalkService : Service() {
         // 自动连接会被整个跳过
         settingsRepository.ready.first { it }
         val settings = settingsRepository.loadSettings()
-        val hasToken = settings.servers.any { !it.authToken.isNullOrEmpty() }
-        if ((settings.username.isEmpty() || settings.password.isEmpty()) && !hasToken) return
+        if (!settings.autoConnect || !settings.hasSavedLogin) return
 
         val serversToConnect = if (settings.servers.isNotEmpty()) {
             settings.servers
@@ -184,8 +191,9 @@ class TalkService : Service() {
             )
         }
 
-        serversToConnect.forEach { config ->
-            if (config.password.isEmpty() && config.authToken.isNullOrEmpty()) return@forEach
+        // 并行登录前先确定发送目标，避免启动时连接速度改变频道。
+        settings.initialServer(serversToConnect)?.let { multiServerManager.preferOnStartup(it) }
+        serversToConnect.filter { it.hasCredentials }.forEach { config ->
             val alreadyOnline = _serverConnections.value.any {
                 it.serverId == config.id && it.isOnline
             }
@@ -197,8 +205,27 @@ class TalkService : Service() {
         }
     }
 
+    // 仅在前台服务有在线连接时持锁，断开最后一台即释放。
+    private fun watchConnectedServers() {
+        serviceScope.launch {
+            serverConnections.map { list -> list.any { it.isOnline } }.distinctUntilChanged()
+                .collectLatest { online ->
+                    if (!online) return@collectLatest
+                    try {
+                        acquireKeepAliveLocks()
+                        while (isActive) {
+                            delay(5 * 60_000L)
+                            keepAliveWakeLock?.acquire(10 * 60_000L)
+                        }
+                    } finally {
+                        releaseKeepAliveLocks()
+                    }
+                }
+        }
+    }
+
     /**
-     * 获取常驻保活锁（服务生命周期内持有）：
+     * 获取常驻保活锁：
      * - PARTIAL_WAKE_LOCK：熄屏后 CPU 继续运行，心跳定时器不被推迟
      * - WifiLock HIGH_PERF：Wi-Fi 不进入省电休眠，UDP 链路保持畅通
      */
@@ -211,7 +238,7 @@ class TalkService : Service() {
             "78HAM:KeepAliveWakeLock"
         ).apply {
             setReferenceCounted(false)
-            try { acquire() } catch (e: Exception) { AppLog.e(TAG, "acquireWakeLock failed", e) }
+            try { acquire(10 * 60_000L) } catch (e: Exception) { AppLog.e(TAG, "acquireWakeLock failed", e) }
         }
 
         val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -244,7 +271,7 @@ class TalkService : Service() {
         super.onDestroy()
         AppLog.d(TAG, "Service destroyed")
 
-        releaseKeepAliveLocks()
+        serviceScope.cancel()
         multiServerManager.release()
         if (::pttController.isInitialized) pttController.release()
         networkMonitor.stop()
@@ -252,7 +279,6 @@ class TalkService : Service() {
         ttsAnnouncer = null
         memoRecorder?.cancel()
         memoRecorder = null
-        serviceScope.cancel()
 
         PttButtonReceiver.listener = null
         pttBroadcastReceivers.forEach { receiver ->
@@ -276,36 +302,42 @@ class TalkService : Service() {
     // ============== 多服务器操作 ==============
 
     suspend fun connectToServer(config: ServerConfig): Boolean =
-        multiServerManager.connectToServer(config)
+        multiServerManager.connectToServer(config, settingsRepository.settings.value.ssid)
 
     suspend fun disconnectFromServer(serverId: String) =
         multiServerManager.disconnectFromServer(serverId)
 
-    fun switchActiveServer(serverId: String) =
-        multiServerManager.switchActiveServer(serverId)
+    suspend fun switchActiveServer(serverId: String): Boolean {
+        val server = serverConnections.value.firstOrNull { it.serverId == serverId } ?: return false
+        return joinRoom(serverId, server.currentRoomId)
+    }
 
     fun getServerConnections(): List<ServerConnection> = _serverConnections.value
 
     // ============== 频道操作 ==============
 
-    suspend fun joinRoom(serverId: String, roomId: Int) =
-        multiServerManager.joinRoom(serverId, roomId)
+    suspend fun joinRoom(serverId: String, roomId: Int): Boolean {
+        val joined = multiServerManager.joinRoom(serverId, roomId)
+        if (joined) withContext(Dispatchers.IO) { settingsRepository.preferServer(serverId) }
+        return joined
+    }
 
     /** 只收听模式：接收该服务器的房间语音，不影响发送目标 */
     suspend fun listenRoom(serverId: String, roomId: Int) =
         multiServerManager.joinRoom(serverId, roomId, asListen = true)
 
     /** 停止收听某台服务器 */
-    fun stopListening(serverId: String) = multiServerManager.stopListening(serverId)
+    suspend fun stopListening(serverId: String) = multiServerManager.stopListening(serverId)
 
     val listenRooms: StateFlow<Map<String, Int>> get() = multiServerManager.listenRooms
 
-    suspend fun loadRoomList(serverId: String): List<ApiClient.RoomInfo> =
+    suspend fun loadRoomList(serverId: String): Result<List<ApiClient.RoomInfo>> =
         multiServerManager.loadRoomList(serverId)
 
     // ============== 语音操作 ==============
 
-    fun startTransmitting(): Boolean = multiServerManager.startTransmitting()
+    fun startTransmitting(): Boolean =
+        !isMemoRecording.value && multiServerManager.startTransmitting()
 
     /**
      * 松开 PTT：停录 + 自动追加尾音。
@@ -315,12 +347,10 @@ class TalkService : Service() {
      */
     fun stopTransmitting() {
         // 先记下"刚才确实在发话"：没发过话就不该有结束音
-        val wasTransmitting = multiServerManager.isActivelyTransmitting()
+        if (!multiServerManager.isActivelyTransmitting()) return
+        val target = multiServerManager.getActiveServerConnection()
         multiServerManager.stopTransmitting()
-        if (wasTransmitting) {
-            // 独立协程：stopTransmitting 来自按键回调，不能是挂起函数
-            serviceScope.launch { appendRogerBeep() }
-        }
+        if (target != null) serviceScope.launch { appendRogerBeep(target) }
     }
 
     fun isTransmitting(): Boolean = multiServerManager.isTransmitting()
@@ -330,7 +360,11 @@ class TalkService : Service() {
         if (clipId.isEmpty()) return
         val pcm = com.ham78.app.audio.VoiceClipStore.get(clipId)
         if (pcm == null) {
-            AppLog.w(TAG, "replayVoice: clip not found or expired, id=$clipId")
+            serviceScope.launch { showToast("语音已过期") }
+            return
+        }
+        if (multiServerManager.getActiveConnection() == null || isTransmitting()) {
+            serviceScope.launch { showToast("请先连接并结束发射再回放") }
             return
         }
         multiServerManager.replayVoiceClip(pcm, clipId)
@@ -387,11 +421,13 @@ class TalkService : Service() {
     private val _isMemoRecording = MutableStateFlow(false)
     val isMemoRecording: StateFlow<Boolean> = _isMemoRecording.asStateFlow()
 
+    private var memoTimer: Job? = null
     private val _memoRecordSeconds = MutableStateFlow(0)
     val memoRecordSeconds: StateFlow<Int> = _memoRecordSeconds.asStateFlow()
 
     /** 开始本机录音（最长 60 秒，UI 显示计时） */
     suspend fun startMemoRecording(): Boolean {
+        if (_isMemoRecording.value || multiServerManager.isActivelyTransmitting()) return false
         val recorder = memoRecorder ?: MemoRecorder(this).also { memoRecorder = it }
         val started = recorder.start()
         if (!started) {
@@ -401,11 +437,12 @@ class TalkService : Service() {
 
         _isMemoRecording.value = true
         _memoRecordSeconds.value = 0
-        // 计时协程：每秒 +1，录音结束后自动退出
-        serviceScope.launch {
-            while (_isMemoRecording.value) {
+        // 快速取消重录时，前一轮计时器不能继续修改新录音时长。
+        memoTimer?.cancel()
+        memoTimer = serviceScope.launch {
+            for (second in 1..60) {
                 delay(1000)
-                if (_isMemoRecording.value) _memoRecordSeconds.value += 1
+                _memoRecordSeconds.value = second
             }
         }
         return true
@@ -414,6 +451,7 @@ class TalkService : Service() {
     /** 结束录音并把整段录音发射出去 */
     suspend fun stopMemoRecordingAndSend(): Boolean {
         val recorder = memoRecorder ?: return false
+        memoTimer?.cancel()
         _isMemoRecording.value = false
         val pcm = recorder.stopAndTake() ?: run {
             showToast("没有录到内容")
@@ -424,6 +462,7 @@ class TalkService : Service() {
 
     /** 取消录音（丢弃） */
     fun cancelMemoRecording() {
+        memoTimer?.cancel()
         _isMemoRecording.value = false
         memoRecorder?.cancel()
     }
@@ -437,11 +476,12 @@ class TalkService : Service() {
      * 信号发射属于"已经承诺要做的事"，不该被界面关闭打断。
      */
     private suspend fun sendPcmAndLog(pcm: ByteArray, label: String, summary: String): Boolean {
-        val activeId = multiServerManager.activeServerId.value
+        val activeConn = multiServerManager.getActiveServerConnection() ?: return false
+        val activeId = activeConn.serverId
         // 发射动作放到 serviceScope 里跑：它的生命周期跟着服务走，
         // 不受 UI 作用域（rememberCoroutineScope）取消的影响。
         // 等待时用 NonCancellable，保证"已经开始发"的信号一定发完。
-        val job = serviceScope.async { multiServerManager.transmitPcmToActive(pcm) }
+        val job = serviceScope.async { multiServerManager.transmitPcmToActive(pcm, activeConn, label) }
         val sent = withContext(NonCancellable) { job.await() }
         if (!sent) {
             AppLog.w(TAG, "send$label failed: no active room or busy")
@@ -450,11 +490,8 @@ class TalkService : Service() {
         }
 
         // 信号发送也进消息流，用户能看到发过什么
-        val activeConn = _serverConnections.value.find { it.serverId == activeId }
-        val callsign = activeConn?.callsign ?: ""
-        // 用本连接的真实 SSID（登录后 /device/get 带回），没有才退回默认值。
-        // 原来硬编码 DEFAULT_SSID，消息气泡上的 SSID 与本机设备对不上。
-        val ssid = activeConn?.ssid ?: DEFAULT_SSID
+        val callsign = activeConn.callsign
+        val ssid = activeConn.ssid
         addOwnMessage(
             activeId, callsign, ssid,
             "[$label] $summary",
@@ -462,7 +499,7 @@ class TalkService : Service() {
         )
 
         // 非尾音来源的信号发送完都自动追加当前设置的尾音
-        appendRogerBeep()
+        appendRogerBeep(activeConn)
         return true
     }
 
@@ -472,13 +509,13 @@ class TalkService : Service() {
      * 把当前设置的尾音发送到活跃房间（NONE 时静默跳过）。
      * 两个调用来源：松开 PTT（讲完话）、发送信号之后（CW/DTMF/SSTV/TTS/录音）。
      */
-    private suspend fun appendRogerBeep() {
+    private suspend fun appendRogerBeep(target: ServerConnection) {
         val style = settingsRepository.settings.value.rogerBeep
         if (style == com.ham78.app.data.RogerBeepStyle.NONE) return
 
         val pcm = RogerBeep.encode(style)
         if (pcm.isEmpty()) return
-        multiServerManager.transmitPcmToActive(pcm)
+        multiServerManager.transmitPcmToActive(pcm, target)
         AppLog.d(TAG, "Roger beep sent: $style")
     }
 
@@ -494,7 +531,7 @@ class TalkService : Service() {
     private val firedDailyToday = mutableSetOf<String>()
     private var firedDailyDate = ""
 
-    fun startScheduleWatcher() {
+    private fun startScheduleWatcher() {
         serviceScope.launch {
             while (isActive) {
                 runScheduledBroadcasts()
@@ -507,9 +544,9 @@ class TalkService : Service() {
         val schedules = settingsRepository.settings.value.broadcastSchedules
         if (schedules.isEmpty()) return
 
-        val now = java.time.LocalDateTime.now()
-        val minuteOfDay = now.hour * 60 + now.minute
-        val today = now.toLocalDate().toString()
+        val now = java.util.Calendar.getInstance()
+        val minuteOfDay = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+        val today = "${now.get(java.util.Calendar.YEAR)}-${now.get(java.util.Calendar.DAY_OF_YEAR)}"
 
         // 日期变化时清掉"今天已触发"记录与分钟去重
         if (today != firedDailyDate) {
@@ -569,46 +606,23 @@ class TalkService : Service() {
 
     // ============== 文本消息 ==============
 
-    suspend fun sendTextMessage(serverId: String, text: String) {
-        val connection = multiServerManager.getConnection(serverId) ?: run {
-            AppLog.e(TAG, "sendTextMessage: no connection for serverId=$serverId")
-            return
-        }
-        val userInfo = connection.userInfo ?: run {
-            AppLog.e(TAG, "sendTextMessage: no userInfo for serverId=$serverId")
-            return
-        }
-        val udpClient = connection.udpClient
-
-        if (!udpClient.isConnected()) {
-            AppLog.e(TAG, "sendTextMessage: UDP not connected for serverId=$serverId")
-            return
-        }
-
-        val deviceData = connection.deviceData
-        val ssid = deviceData?.ssid ?: DEFAULT_SSID
-        val dmrId = deviceData?.dmrId ?: userInfo.dmrId
-
-        AppLog.d(TAG, "sendTextMessage: serverId=$serverId, callsign=${userInfo.callsign}, text=${text.take(20)}")
-        val sent = multiServerManager.sendTextMessage(serverId, userInfo.callsign, text, ssid, dmrId)
-
-        if (sent) {
-            addOwnMessage(serverId, userInfo.callsign, ssid, text, MessageStore.MessageType.TEXT)
-        } else {
-            AppLog.e(TAG, "sendTextMessage: failed to send message for serverId=$serverId")
-        }
+    suspend fun sendTextMessage(serverId: String, text: String): Boolean {
+        val connection = multiServerManager.getConnection(serverId) ?: return false
+        val user = connection.userInfo ?: return false
+        if (!connection.udpClient.isConnected() || text.isBlank()) return false
+        val ssid = connection.deviceData?.ssid ?: multiServerManager.getActiveServerConnection()?.ssid ?: DEFAULT_SSID
+        val dmrId = connection.deviceData?.dmrId ?: user.dmrId
+        val sent = multiServerManager.sendTextMessage(serverId, user.callsign, text, ssid, dmrId)
+        if (sent) addOwnMessage(serverId, user.callsign, ssid, text, MessageStore.MessageType.TEXT)
+        return sent
     }
 
-    suspend fun sendTextMessageToActive(text: String) {
-        val activeId = multiServerManager.activeServerId.value
-        if (activeId.isNotEmpty()) {
-            sendTextMessage(activeId, text)
-        }
-    }
+    suspend fun sendTextMessageToActive(text: String): Boolean =
+        sendTextMessage(multiServerManager.activeServerId.value, text)
 
     // ============== 位置上传 ==============
 
-    suspend fun uploadLocation(serverId: String): Boolean {
+    suspend fun uploadLocation(serverId: String, roomId: Int): Boolean {
         if (!locationManager.hasLocationPermission()) {
             showToast("请先授予位置权限")
             return false
@@ -624,29 +638,22 @@ class TalkService : Service() {
         val userInfo = connection.userInfo ?: return false
         val deviceData = connection.deviceData
 
-        val ssid = deviceData?.ssid ?: DEFAULT_SSID
+        val ssid = deviceData?.ssid ?: multiServerManager.getActiveServerConnection()?.ssid ?: DEFAULT_SSID
         val dmrId = deviceData?.dmrId ?: userInfo.dmrId
 
-        multiServerManager.sendLocation(serverId, userInfo.callsign, lat, lng, ssid, dmrId)
+        if (!multiServerManager.sendLocation(serverId, roomId, userInfo.callsign, lat, lng, ssid, dmrId)) {
+            showToast("连接或频道已变化，未发送位置")
+            return false
+        }
 
         addOwnMessage(
             serverId, userInfo.callsign, ssid,
-            "📍 已上传位置: ${"%.4f".format(lat)}, ${"%.4f".format(lng)}",
+            "%.4f, %.4f".format(java.util.Locale.ROOT, lat, lng),
             MessageStore.MessageType.LOCATION
         )
 
         showToast("位置已上传")
         return true
-    }
-
-    suspend fun uploadLocationToActive(): Boolean {
-        val activeId = multiServerManager.activeServerId.value
-        return if (activeId.isNotEmpty()) {
-            uploadLocation(activeId)
-        } else {
-            showToast("没有活跃的服务器连接")
-            false
-        }
     }
 
     // ============== 内部方法 ==============
@@ -663,7 +670,7 @@ class TalkService : Service() {
             }
 
             val textContent = if (content.startsWith("[loc]")) {
-                "📍 位置: ${content.removePrefix("[loc]")}"
+                content.removePrefix("[loc]")
             } else {
                 content
             }
@@ -745,7 +752,7 @@ class TalkService : Service() {
             multiServerManager.serverConnections.collect { connections ->
                 _serverConnections.value = connections
                 _isLoggedIn.value = connections.any { it.isLoggedIn }
-                updateNotification(buildNotificationText(connections))
+                if (isRunning) updateNotification(buildNotificationText(connections))
             }
         }
     }
@@ -760,7 +767,7 @@ class TalkService : Service() {
                     settingsRepository.ready.first { it }
                     val savedServers = settingsRepository.loadServerList()
                     _serverConnections.value
-                        .filter { !it.isOnline }
+                        .filter { it.connectionState == ConnectionState.DISCONNECTED }
                         .forEach { conn ->
                             savedServers.find { it.id == conn.serverId }?.let { config ->
                                 AppLog.d(TAG, "Network restored, reconnecting: ${config.name}")
@@ -887,7 +894,7 @@ class TalkService : Service() {
         }
     }
 
-    private fun createNotification(): Notification {
+    private fun createNotification(content: String = buildNotificationText(serverConnections.value)): Notification {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -898,7 +905,8 @@ class TalkService : Service() {
 
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setContentTitle("78HAM 对讲")
-            .setContentText("服务运行中，按PTT开始对讲")
+            .setContentText(content)
+            .setOnlyAlertOnce(true)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -906,15 +914,7 @@ class TalkService : Service() {
     }
 
     private fun updateNotification(content: String) {
-        val notification = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-            .setContentTitle("78HAM 对讲")
-            .setContentText(content)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setOngoing(true)
-            .build()
-
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.notify(NOTIFICATION_ID, notification)
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, createNotification(content))
     }
 
     private fun formatTimestamp(): String = TimeFormat.hhmmss()

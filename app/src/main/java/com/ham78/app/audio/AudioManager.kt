@@ -39,10 +39,6 @@ class AudioManager(private val context: Context, private val udpClient: UdpClien
     @Volatile
     private var codec = AudioCodec.G711
 
-    /** 发射路径上残留的不足一帧的 PCM（Opus 帧比录音帧大，需要攒两帧再发） */
-    private val frameCarry = java.io.ByteArrayOutputStream()
-    private val frameCarryLock = Any()
-
     private val _isTransmitting = MutableStateFlow(false)
     val isTransmitting: StateFlow<Boolean> = _isTransmitting.asStateFlow()
 
@@ -62,25 +58,7 @@ class AudioManager(private val context: Context, private val udpClient: UdpClien
 
     private val recordListener = object : AudioRecorder.AudioDataListener {
         override fun onAudioData(pcmData: ByteArray) {
-            if (!_isTransmitting.value) return
-            if (pcmData.isEmpty()) return
-
-            // 录音固定 20ms/320B（8kHz），Opus 帧 20ms/640B（16kHz）：
-            // 攒够一个完整编码帧才编码发送，剩余零头留给下一块
-            synchronized(frameCarryLock) {
-                frameCarry.write(pcmData, 0, pcmData.size)
-                val buf = frameCarry.toByteArray()
-                val frameBytes = currentEncodeFrameBytes()
-                var offset = 0
-                while (offset + frameBytes <= buf.size) {
-                    sendEncodedFrame(buf, offset, frameBytes)
-                    offset += frameBytes
-                }
-                frameCarry.reset()
-                if (offset < buf.size) {
-                    frameCarry.write(buf, offset, buf.size - offset)
-                }
-            }
+            if (_isTransmitting.value && pcmData.isNotEmpty()) sendFrame(pcmData, codec)
         }
 
         override fun onError(error: String) {
@@ -89,24 +67,13 @@ class AudioManager(private val context: Context, private val udpClient: UdpClien
         }
     }
 
-    /** 当前编码一帧需要的 PCM 字节数（G711=320@8k，Opus=640@16k） */
-    private fun currentEncodeFrameBytes(): Int = when (codec) {
-        AudioCodec.G711 -> AudioRecorder.BYTES_PER_FRAME
-        AudioCodec.OPUS -> OpusCodec.FRAME_SAMPLES * 2
-    }
-
-    /** 编码并发送一个整帧 PCM */
-    private fun sendEncodedFrame(buf: ByteArray, offset: Int, frameBytes: Int) {
-        val frameData = if (offset == 0 && buf.size == frameBytes) {
-            buf
-        } else {
-            buf.copyOfRange(offset, offset + frameBytes)
+    // 麦克风和发送工具使用相同的 20ms 帧边界，Opus 必须重采样，不能拼两帧冒充 16k。
+    private fun sendFrame(pcm: ByteArray, format: AudioCodec): Boolean {
+        val encoded = when (format) {
+            AudioCodec.G711 -> g711Codec.encodePcmToAlaw(pcm)
+            AudioCodec.OPUS -> opusCodec.encode(RadioFrames.to16k(pcm))
         }
-        val encodedData = when (codec) {
-            AudioCodec.G711 -> g711Codec.encodePcmToAlaw(frameData)
-            AudioCodec.OPUS -> opusCodec.encode(frameData)
-        }
-        udpClient.sendAudioData(encodedData, codec == AudioCodec.OPUS)
+        return encoded.isNotEmpty() && udpClient.sendAudioData(encoded, format == AudioCodec.OPUS)
     }
 
     init {
@@ -114,10 +81,7 @@ class AudioManager(private val context: Context, private val udpClient: UdpClien
     }
 
     fun setCodec(newCodec: AudioCodec) {
-        if (codec == newCodec) return
         codec = newCodec
-        // 帧长变了（320↔640），发射残留的零头按新编码也没法拼帧，直接丢掉
-        synchronized(frameCarryLock) { frameCarry.reset() }
     }
 
     fun setVolume(volume: Int) {
@@ -137,6 +101,7 @@ class AudioManager(private val context: Context, private val udpClient: UdpClien
     fun startTransmitting(): Boolean {
         if (_isTransmitting.value) return true
 
+        player.stopClip()
         player.pausePlayback()
 
         val success = recorder.startRecording()
@@ -154,92 +119,19 @@ class AudioManager(private val context: Context, private val udpClient: UdpClien
     fun isTransmitting(): Boolean = _isTransmitting.value
 
     fun stopTransmitting() {
-        recorder.stopRecording()
         _isTransmitting.value = false
+        recorder.stopRecording()
 
         player.ensurePlayerReady()
 
         AppLog.d(TAG, "Stopped transmitting")
     }
 
-    /**
-     * 直接发送一段已生成的 PCM 信号（信号音/CW/DTMF/SSTV/尾音/TTS/录音回放）。
-     * 信号源一律是 8kHz PCM；G.711 直接切帧编码，Opus 先重采样到 16kHz 再编码。
-     *
-     * 与语音发射互斥：PTT 正在按住时拒绝信号发送，避免两路音频叠加。
-     *
-     * 【关键】按真实时间节奏逐帧发，而不是一口气把整段塞进 UDP：
-     * 老写法是一个 for 循环把全部帧瞬间发出，SSTV 一张图就是 2880 个 UDP 包
-     * 挤在一起，服务端 socket 缓冲区直接溢出丢包，接收端听到的是断断续续的碎音。
-     * 现在每帧之间按 20ms 的真实间隔等待，收发两侧的节奏才对得上。
-     */
+    /** 整段信号使用开始发射时的编码，避免中途修改设置后混用两种帧格式。 */
     suspend fun transmitPcm(pcm8k: ByteArray): Boolean {
         if (_isTransmitting.value) return false
-
-        // Opus 需要 16kHz 帧：整段重采样一次（信号音都不是实时流，一次性处理没问题）
-        val pcm = if (codec == AudioCodec.OPUS) resample8kTo16k(pcm8k) else pcm8k
-        val frameBytes = currentEncodeFrameBytes()
-
-        var offset = 0
-        var frameIndex = 0
-        val totalFrames = (pcm.size + frameBytes - 1) / frameBytes
-        val startedAt = System.nanoTime()
-
-        while (offset < pcm.size) {
-            // 帧调度：等到"这一帧该发的时间点"再发。
-            // 用累计基准而不是每帧 delay(20)，避免累积漂移导致信号整体变调/变慢。
-            val dueAt = startedAt + frameIndex * AudioRecorder.FRAME_MS * 1_000_000L
-            val waitNs = dueAt - System.nanoTime()
-            if (waitNs > 0) {
-                kotlinx.coroutines.delay(waitNs)
-            }
-
-            val end = minOf(offset + frameBytes, pcm.size)
-            val encodedData = when (codec) {
-                AudioCodec.G711 -> {
-                    // 最后一帧不足 20ms：补零对齐，保证编码器拿到完整帧
-                    val frameData = if (end - offset == frameBytes) {
-                        pcm.copyOfRange(offset, end)
-                    } else {
-                        val padded = ByteArray(frameBytes)
-                        System.arraycopy(pcm, offset, padded, 0, end - offset)
-                        padded
-                    }
-                    g711Codec.encodePcmToAlaw(frameData)
-                }
-                AudioCodec.OPUS -> opusCodec.encode(pcm.copyOfRange(offset, end))   // 内部补零对齐
-            }
-            udpClient.sendAudioData(encodedData, codec == AudioCodec.OPUS)
-
-            offset = end
-            frameIndex++
-        }
-
-        AppLog.d(TAG, "Signal transmitted: $totalFrames frames (${pcm.size} bytes)")
-        return true
-    }
-
-    /**
-     * 8kHz → 16kHz 线性插值重采样（发射 Opus 信号用）。
-     * 信号源（CW/DTMF/尾音/TTS）都是 8kHz 生成的。
-     */
-    private fun resample8kTo16k(src: ByteArray): ByteArray {
-        val sampleCount = src.size / 2
-        if (sampleCount == 0) return ByteArray(0)
-        val out = ByteArray(sampleCount * 4)   // 2x 采样数 * 2 字节
-        for (i in 0 until sampleCount) {
-            val s = ((src[i * 2 + 1].toInt() shl 8) or (src[i * 2].toInt() and 0xFF)).toShort().toInt()
-            // 每个输入样本产出两个输出样本：第一个原样，第二个取相邻样本的均值
-            out[i * 4] = (s and 0xFF).toByte()
-            out[i * 4 + 1] = ((s shr 8) and 0xFF).toByte()
-            val next = if (i + 1 < sampleCount) {
-                ((src[(i + 1) * 2 + 1].toInt() shl 8) or (src[(i + 1) * 2].toInt() and 0xFF)).toShort().toInt()
-            } else s
-            val avg = (s + next) / 2
-            out[i * 4 + 2] = (avg and 0xFF).toByte()
-            out[i * 4 + 3] = ((avg shr 8) and 0xFF).toByte()
-        }
-        return out
+        val format = codec
+        return RadioFrames.sendPaced(pcm8k) { frame -> sendFrame(frame, format) }
     }
 
     /**

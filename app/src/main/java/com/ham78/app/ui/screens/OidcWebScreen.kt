@@ -1,7 +1,6 @@
 package com.ham78.app.ui.screens
 
 import android.annotation.SuppressLint
-import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -13,7 +12,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
+import com.ham78.app.R
 import com.ham78.app.ui.theme.TextSecondary
 
 /**
@@ -30,7 +32,7 @@ fun OidcWebScreen(
 ) {
     Column(Modifier.fillMaxSize()) {
         TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
-            Text("取消", color = TextSecondary)
+            Text(stringResource(R.string.cancel), color = TextSecondary)
         }
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -44,7 +46,8 @@ fun OidcWebScreen(
                         var done = false
                         fun take(raw: String): Boolean {
                             if (done) return true
-                            val uri = Uri.parse(raw)
+                            val uri = raw.toUri()
+                            if (!uri.isHierarchical) return false
                             val err = uri.getQueryParameter("oidc_error")
                             if (!err.isNullOrEmpty()) {
                                 done = true

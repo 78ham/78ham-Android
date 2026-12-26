@@ -1,37 +1,45 @@
 package com.ham78.app.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,21 +49,28 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.createBitmap
+import com.ham78.app.R
 import com.ham78.app.service.TalkService
+import com.ham78.app.ui.hamFieldColors
+import com.ham78.app.ui.sampledBitmap
 import com.ham78.app.ui.theme.Background
 import com.ham78.app.ui.theme.BrandBlue
 import com.ham78.app.ui.theme.BrandCyan
 import com.ham78.app.ui.theme.BrandPurple
-import com.ham78.app.ui.theme.Divider
 import com.ham78.app.ui.theme.PttTransmitting
-import com.ham78.app.ui.theme.Surface
 import com.ham78.app.ui.theme.SurfaceCard
+import com.ham78.app.ui.theme.SurfaceElevated
 import com.ham78.app.ui.theme.TextOnPrimary
 import com.ham78.app.ui.theme.TextPrimary
 import com.ham78.app.ui.theme.TextSecondary
@@ -63,73 +78,68 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/*
- * 发送工具面板：CW、DTMF、SSTV、TTS 播报、录音发送。
- * 一个 AlertDialog 承载五个标签页，每个标签页一个输入区 + 发送按钮。
- *
- * 调用示例（PttScreen 工具行）：
- *   var showTools by remember { mutableStateOf(false) }
- *   if (showTools) TransmitToolsDialog(talkService, onDismiss = { showTools = false })
- */
-
 private enum class ToolTab(val label: String) {
     CW("CW"), DTMF("DTMF"), SSTV("SSTV"), TTS("播报"), MEMO("录音")
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransmitToolsDialog(
     talkService: TalkService,
+    channel: String,
+    hasMicrophone: Boolean,
+    onRequestMicrophone: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(ToolTab.CW) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SurfaceCard,
-        title = {
-            Column {
-                Text("发送工具", color = TextPrimary, fontWeight = FontWeight.Bold)
-                Text(
-                    "信号会发到当前频道的所有成员",
-                    fontSize = 12.sp,
-                    color = TextSecondary
-                )
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, containerColor = Background,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("发送工具", color = TextPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("发送到「$channel」", color = TextSecondary, fontSize = 14.sp)
+                }
+                IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "关闭") }
             }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-
-                // --- 标签行：五个工具切换 ---
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    ToolTab.entries.forEachIndexed { index, tab ->
-                        SegmentedButton(
-                            selected = selectedTab == tab,
-                            onClick = { selectedTab = tab },
-                            shape = SegmentedButtonDefaults.itemShape(index, ToolTab.entries.size),
-                            label = { Text(tab.label, fontSize = 13.sp) },
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = BrandPurple.copy(alpha = 0.25f),
-                                activeContentColor = BrandPurple,
-                                inactiveContainerColor = Surface,
-                                inactiveContentColor = TextSecondary
-                            )
-                        )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ToolTab.entries.forEach { tab ->
+                    val active = selectedTab == tab
+                    Text(
+                        tab.label,
+                        Modifier.widthIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
+                            .background(if (active) BrandPurple else SurfaceElevated)
+                            .selectable(active, role = Role.Tab) { selectedTab = tab }
+                            .padding(horizontal = 10.dp, vertical = 14.dp),
+                        fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 20.sp,
+                        maxLines = 1, textAlign = TextAlign.Center,
+                        color = if (active) TextOnPrimary else BrandPurple
+                    )
+                }
+            }
+            when (selectedTab) {
+                ToolTab.CW -> CwToolPanel(talkService)
+                ToolTab.DTMF -> DtmfToolPanel(talkService)
+                ToolTab.SSTV -> SstvToolPanel(talkService)
+                ToolTab.TTS -> TtsToolPanel(talkService)
+                ToolTab.MEMO -> if (hasMicrophone) MemoToolPanel(talkService) else {
+                    Button(onClick = onRequestMicrophone, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text("启用麦克风")
                     }
                 }
-
-                when (selectedTab) {
-                    ToolTab.CW -> CwToolPanel(talkService)
-                    ToolTab.DTMF -> DtmfToolPanel(talkService)
-                    ToolTab.SSTV -> SstvToolPanel(talkService)
-                    ToolTab.TTS -> TtsToolPanel(talkService)
-                    ToolTab.MEMO -> MemoToolPanel(talkService)
-                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭", color = TextSecondary) }
         }
-    )
+    }
 }
 
 // --- CW 面板 ---
@@ -146,7 +156,7 @@ private fun CwToolPanel(talkService: TalkService) {
         onValueChange = { text = it.uppercase() },
         label = { Text("CW 文本（A-Z 0-9 标点）") },
         modifier = Modifier.fillMaxWidth(),
-        colors = outlinedColors()
+        colors = hamFieldColors()
     )
 
     Text("速度: $wpm WPM", fontSize = 13.sp, color = TextSecondary)
@@ -184,10 +194,10 @@ private fun DtmfToolPanel(talkService: TalkService) {
         onValueChange = { digits = it.uppercase().filter { c -> c in "0123456789ABCD*#" } },
         label = { Text("DTMF 数字（0-9 * # A-D）") },
         modifier = Modifier.fillMaxWidth(),
-        colors = outlinedColors()
+        colors = hamFieldColors()
     )
 
-    Text("常用于中继台控制命令，如 *1234 连接节点", fontSize = 12.sp, color = TextSecondary.copy(alpha = 0.7f))
+    Text("常用于中继台控制命令，如 *1234 连接节点", fontSize = 12.sp, color = TextSecondary)
 
     SendButton(
         enabled = digits.isNotBlank() && !sending,
@@ -203,7 +213,19 @@ private fun DtmfToolPanel(talkService: TalkService) {
     }
 }
 
-// --- SSTV 面板 ---
+/** 等比放入 Robot36 的 4:3 画幅，收发双方看到与预览相同的完整图像。 */
+internal fun robot36Frame(source: Bitmap): Bitmap {
+    val frame = createBitmap(320, 240)
+    val ratio = minOf(320f / source.width, 240f / source.height)
+    val dx = (320f - source.width * ratio) / 2
+    val dy = (240f - source.height * ratio) / 2
+    Canvas(frame).apply {
+        drawColor(android.graphics.Color.BLACK)
+        drawBitmap(source, null, RectF(dx, dy, 320f - dx, 240f - dy), Paint(Paint.FILTER_BITMAP_FLAG))
+    }
+    return frame
+}
+
 
 @Composable
 private fun SstvToolPanel(talkService: TalkService) {
@@ -212,28 +234,23 @@ private fun SstvToolPanel(talkService: TalkService) {
     var sending by remember { mutableStateOf(false) }
     var pickedBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 
-    // 从相册选图 → 缩放到 320×240 → 调制发射
+    // 选取本地图片，生成与发射画面一致的预览。
     val pickImage = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
             scope.launch {
                 sending = true
-                // 解码与缩放都放到 IO 线程：一张大图在主线程解码会卡住界面
                 val scaled = withContext(Dispatchers.IO) {
-                    val original = context.contentResolver.openInputStream(uri)?.use { stream ->
-                        android.graphics.BitmapFactory.decodeStream(stream)
-                    }
-                    original?.let {
-                        android.graphics.Bitmap.createScaledBitmap(it, 320, 240, true)
-                    }
+                    runCatching {
+                        val source = sampledBitmap(context, uri)
+                        try { robot36Frame(source) } finally { source.recycle() }
+                    }.getOrNull()
                 }
-                pickedBitmap = scaled
-                if (scaled != null) {
-                    val pixels = IntArray(320 * 240)
-                    scaled.getPixels(pixels, 0, 320, 0, 0, 320, 240)
-                    talkService.sendSstv(pixels)
-                }
+                if (scaled != null) pickedBitmap = scaled
+                else android.widget.Toast.makeText(
+                    context, "无法读取这张图片", android.widget.Toast.LENGTH_SHORT
+                ).show()
                 sending = false
             }
         }
@@ -268,13 +285,13 @@ private fun SstvToolPanel(talkService: TalkService) {
         action = { pickImage.launch("image/*") }
     )
 
-    // 已选好图时才出现发送按钮（选图动作本身已自动发射，这里允许重发）
+    // 选图只预览，用户明确点击后才占用频道。
     if (pickedBitmap != null) {
         Spacer(modifier = Modifier.height(8.dp))
         SendButton(
             enabled = !sending,
             sending = sending,
-            label = "重新发送这张图",
+            label = "发送图片（36 秒）",
             color = BrandCyan
         ) {
             scope.launch {
@@ -302,7 +319,7 @@ private fun TtsToolPanel(talkService: TalkService) {
         label = { Text("播报文字") },
         modifier = Modifier.fillMaxWidth(),
         minLines = 2,
-        colors = outlinedColors()
+        colors = hamFieldColors()
     )
 
     SendButton(
@@ -328,9 +345,11 @@ private fun MemoToolPanel(talkService: TalkService) {
     val seconds by talkService.memoRecordSeconds.collectAsState()
     var sending by remember { mutableStateOf(false) }
 
+    DisposableEffect(talkService) {
+        onDispose { if (talkService.isMemoRecording.value) talkService.cancelMemoRecording() }
+    }
+
     if (!isRecording && !sending) {
-        // 空闲：开始录音按钮
-        val scope = rememberCoroutineScope()
         Button(
             onClick = { scope.launch { talkService.startMemoRecording() } },
             modifier = Modifier.fillMaxWidth(),
@@ -344,7 +363,7 @@ private fun MemoToolPanel(talkService: TalkService) {
     } else if (isRecording) {
         // 录音中：计时 + 完成/取消
         Text(
-            "● 录音中 ${seconds}s / 60s",
+            if (seconds >= 60) "已录满 60 秒" else "正在录音  ${seconds}s / 60s",
             color = PttTransmitting,
             fontWeight = FontWeight.Bold,
             fontSize = 16.sp
@@ -367,7 +386,7 @@ private fun MemoToolPanel(talkService: TalkService) {
                 onClick = { talkService.cancelMemoRecording() },
                 modifier = Modifier.weight(1f)
             ) {
-                Text("取消", color = TextSecondary)
+                Text(stringResource(R.string.cancel), color = TextSecondary)
             }
         }
     }
@@ -395,12 +414,13 @@ private fun SendButton(
     Button(
         onClick = { action?.invoke() },
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = color,
             contentColor = TextOnPrimary,
-            disabledContainerColor = color.copy(alpha = 0.3f)
+            disabledContainerColor = SurfaceCard,
+            disabledContentColor = TextSecondary
         )
     ) {
         if (sending) {
@@ -414,13 +434,3 @@ private fun SendButton(
         Text(label, fontWeight = FontWeight.Bold)
     }
 }
-
-/** 统一的输入框配色 */
-@Composable
-private fun outlinedColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = BrandPurple.copy(alpha = 0.5f),
-    unfocusedBorderColor = Divider,
-    focusedTextColor = TextPrimary,
-    unfocusedTextColor = TextPrimary,
-    cursorColor = BrandPurple
-)

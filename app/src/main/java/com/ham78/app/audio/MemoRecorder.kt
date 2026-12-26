@@ -21,7 +21,7 @@ import android.content.pm.PackageManager
  *   memo.start()
  *   delay(10_000)                 // 录 10 秒，或由用户点击"完成"提前结束
  *   val pcm = memo.stopAndTake()  // 拿到 PCM；null = 没录上
- *   if (pcm != null) multiServerManager.transmitPcmToActive(pcm)
+ *   if (pcm != null) multiServerManager.transmitPcmToActive(pcm, target)
  */
 class MemoRecorder(private val context: Context) {
 
@@ -37,15 +37,11 @@ class MemoRecorder(private val context: Context) {
     private var isRecording = false
     private val buffer = java.io.ByteArrayOutputStream()
 
-    val hasPermission: Boolean
-        get() = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-
     /** 开始录音；已有录音在进行时先丢弃旧录音重新开始 */
     fun start(): Boolean {
-        if (!hasPermission) return false
-        if (isRecording) stopInternal(discard = true)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED) return false
+        if (isRecording) stopInternal()
 
         return try {
             val minBuf = AudioRecord.getMinBufferSize(
@@ -53,14 +49,15 @@ class MemoRecorder(private val context: Context) {
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            audioRecord = AudioRecord(
+            val record = AudioRecord(
                 MediaRecorder.AudioSource.MIC,
                 AudioRecorder.SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 minBuf.coerceAtLeast(AudioRecorder.BYTES_PER_FRAME * 5)
             )
-            if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+            audioRecord = record
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
                 AppLog.e(TAG, "AudioRecord 初始化失败")
                 audioRecord?.release()
                 audioRecord = null
@@ -69,15 +66,15 @@ class MemoRecorder(private val context: Context) {
 
             buffer.reset()
             isRecording = true
-            audioRecord?.startRecording()
+            record.startRecording()
 
             recordThread = Thread({
-                recordingLoop()
+                recordingLoop(record)
             }, "MemoRecorder").apply { start() }
             true
         } catch (e: Exception) {
             AppLog.e(TAG, "启动录音失败", e)
-            stopInternal(discard = true)
+            stopInternal()
             false
         }
     }
@@ -87,7 +84,7 @@ class MemoRecorder(private val context: Context) {
      * null = 没录上任何内容（未开始过 / 权限丢失 / 录满前出错）。
      */
     fun stopAndTake(): ByteArray? {
-        stopInternal(discard = false)
+        stopInternal()
         val pcm = buffer.toByteArray()
         buffer.reset()
         return pcm.takeIf { it.isNotEmpty() }
@@ -95,34 +92,44 @@ class MemoRecorder(private val context: Context) {
 
     /** 丢弃当前录音并停止 */
     fun cancel() {
-        stopInternal(discard = true)
+        stopInternal()
         buffer.reset()
     }
 
     // --- 内部：录音循环与资源清理 ---
 
-    private fun recordingLoop() {
+    private fun recordingLoop(record: AudioRecord) {
         val chunk = ByteArray(AudioRecorder.BYTES_PER_FRAME)
-        val startAt = System.currentTimeMillis()
-
-        while (isRecording) {
-            // 60 秒硬上限：到点自动停，防止忘记结束把信道一直占着
-            if (System.currentTimeMillis() - startAt >= MAX_MS) break
-
-            val read = audioRecord?.read(chunk, 0, chunk.size) ?: 0
-            if (read > 0) {
-                synchronized(buffer) { buffer.write(chunk, 0, read) }
+        val started = android.os.SystemClock.elapsedRealtime()
+        val byteLimit = MAX_MS * AudioRecorder.SAMPLE_RATE * 2 / 1000
+        try {
+            while (isRecording && buffer.size() < byteLimit &&
+                android.os.SystemClock.elapsedRealtime() - started < MAX_MS) {
+                val read = record.read(chunk, 0, minOf(chunk.size, byteLimit - buffer.size()))
+                if (read <= 0) break
+                buffer.write(chunk, 0, read)
             }
+        } catch (e: IllegalStateException) {
+            AppLog.w(TAG, "录音已停止", e)
+        } finally {
+            // 到达上限也立即释放麦克风。只保留内存中的录音，交给用户发送或丢弃。
+            releaseRecord(record)
         }
     }
 
-    private fun stopInternal(discard: Boolean) {
+    @Synchronized
+    private fun releaseRecord(record: AudioRecord) {
+        if (audioRecord !== record) return
         isRecording = false
-        try { recordThread?.join(500) } catch (_: Exception) {}
-        recordThread = null
-
-        try { audioRecord?.stop() } catch (_: Exception) {}
-        try { audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
+        try { record.stop() } catch (_: IllegalStateException) {}
+        record.release()
+    }
+
+    private fun stopInternal() {
+        isRecording = false
+        audioRecord?.let { releaseRecord(it) }
+        try { recordThread?.join(500) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        recordThread = null
     }
 }

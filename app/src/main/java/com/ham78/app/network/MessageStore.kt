@@ -2,8 +2,10 @@ package com.ham78.app.network
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.ham78.app.util.AppLog
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,30 +22,32 @@ import java.util.concurrent.atomic.AtomicReference
  * 消息存储
  * 管理文本和语音消息的缓存与持久化
  */
-class MessageStore(private val context: Context? = null) {
+class MessageStore(context: Context? = null) {
 
+    // 1.2.1 的 Release 缓存使用 R8 缩短后的字段名。新版本固定写原名，升级时也读旧键。
     data class TextMessage(
-        val id: String = "",
-        val serverId: String = "",
-        val serverName: String = "",
-        val callsign: String = "",
-        val ssid: Int = 0,
-        val devModel: Int = 0,
-        val dmrId: Int = 0,
-        // 旧消息没有这两个字段。Gson 不走构造默认值，缺字段时是 null/false，界面按空处理
-        val opus: Boolean = false,
-        val mdcLabel: String? = null,
-        val content: String = "",
-        val timestamp: String = "",
-        val timestampMs: Long = 0,
-        val isSelf: Boolean = false,
-        val type: MessageType = MessageType.TEXT,
-        val voiceClipId: String = "",
-        val voiceDurationMs: Long = 0
+        @SerializedName("id", alternate = ["a"]) val id: String = "",
+        @SerializedName("serverId", alternate = ["b"]) val serverId: String = "",
+        @SerializedName("serverName", alternate = ["c"]) val serverName: String = "",
+        @SerializedName("callsign", alternate = ["d"]) val callsign: String = "",
+        @SerializedName("ssid", alternate = ["e"]) val ssid: Int = 0,
+        @SerializedName("devModel", alternate = ["f"]) val devModel: Int = 0,
+        @SerializedName("dmrId", alternate = ["g"]) val dmrId: Int = 0,
+        @SerializedName("opus", alternate = ["h"]) val opus: Boolean = false,
+        @SerializedName("mdcLabel", alternate = ["i"]) val mdcLabel: String? = null,
+        @SerializedName("content", alternate = ["j"]) val content: String = "",
+        @SerializedName("timestamp", alternate = ["k"]) val timestamp: String = "",
+        @SerializedName("timestampMs", alternate = ["l"]) val timestampMs: Long = 0,
+        @SerializedName("isSelf", alternate = ["m"]) val isSelf: Boolean = false,
+        @SerializedName("type", alternate = ["n"]) val type: MessageType = MessageType.TEXT,
+        @SerializedName("voiceClipId", alternate = ["o"]) val voiceClipId: String = "",
+        @SerializedName("voiceDurationMs", alternate = ["p"]) val voiceDurationMs: Long = 0
     )
 
     enum class MessageType {
-        TEXT, VOICE, LOCATION
+        @SerializedName("TEXT", alternate = ["d"]) TEXT,
+        @SerializedName("VOICE", alternate = ["e"]) VOICE,
+        @SerializedName("LOCATION", alternate = ["f"]) LOCATION
     }
 
     private val messages = java.util.concurrent.ConcurrentHashMap<String, java.util.ArrayList<TextMessage>>()
@@ -83,6 +87,7 @@ class MessageStore(private val context: Context? = null) {
         scheduleSave()
     }
 
+    @Synchronized
     private fun emitState() {
         // 单次快照：所有服务器消息只做一遍加锁拷贝，all 与 byServer 共享同一份快照。
         // 各服务器列表本身按到达序追加（timestampMs 单调），归并替代全量排序；
@@ -95,7 +100,10 @@ class MessageStore(private val context: Context? = null) {
     }
 
     private fun mergeSorted(lists: Collection<List<TextMessage>>): List<TextMessage> {
-        val queue = java.util.PriorityQueue<List<TextMessage>>(java.util.Comparator.comparing { l: List<TextMessage> -> l.firstOrNull()?.timestampMs ?: Long.MAX_VALUE })
+        // 带初始容量的构造函数兼容 Android 6。只将非空列表放入队列。
+        val queue = java.util.PriorityQueue<List<TextMessage>>(
+            lists.size.coerceAtLeast(1), compareBy { it.first().timestampMs }
+        )
         lists.forEach { if (it.isNotEmpty()) queue.offer(it) }
         val result = ArrayList<TextMessage>()
         while (queue.isNotEmpty()) {
@@ -114,11 +122,12 @@ class MessageStore(private val context: Context? = null) {
             // 异步加载与启动初期的实时消息存在竞态：加载完成时内存里可能已经有
             // 新收到的消息，直接 put 会把它们覆盖掉。按 id 去重合并，再按时间排序。
             loaded.forEach { (serverId, msgs) ->
-                val existing = messages.putIfAbsent(serverId, ArrayList(msgs))
+                val valid = msgs.filter { !it.id.isNullOrBlank() }.distinctBy { it.id }
+                val existing = messages.putIfAbsent(serverId, ArrayList(valid))
                 if (existing != null) {
                     synchronized(existing) {
                         val knownIds = existing.mapTo(HashSet()) { it.id }
-                        existing.addAll(msgs.filter { it.id !in knownIds })
+                        existing.addAll(valid.filter { it.id !in knownIds })
                         existing.sortBy { it.timestampMs }
                         while (existing.size > maxMessagesPerServer) {
                             existing.removeAt(0)
@@ -138,7 +147,7 @@ class MessageStore(private val context: Context? = null) {
             val toSave = messages.mapValues { (_, msgs) ->
                 synchronized(msgs) { msgs.takeLast(MAX_PERSISTED) }
             }
-            store.edit().putString(KEY_MESSAGES, gson.toJson(toSave)).apply()
+            store.edit { putString(KEY_MESSAGES, gson.toJson(toSave)) }
         } catch (e: Exception) {
             AppLog.e("MessageStore", "Failed to save messages", e)
         }

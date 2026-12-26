@@ -1,944 +1,461 @@
 package com.ham78.app.ui.screens
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.EaseInOutCubic
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.BorderStroke
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
-import com.ham78.app.ui.CarrierRipples
-import com.ham78.app.ui.EnvelopeBars
-import com.ham78.app.ui.holdToTalk
-import com.ham78.app.ui.rememberPulseScale
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.content.Intent
-import android.net.Uri
-import android.widget.Toast
+import androidx.core.net.toUri
+import com.ham78.app.R
+import com.ham78.app.audio.VoiceClipStore
 import com.ham78.app.network.DevModel
-import com.ham78.app.network.MessageStore
+import com.ham78.app.network.MessageStore.MessageType
+import com.ham78.app.network.MessageStore.TextMessage
 import com.ham78.app.network.ServerConnection
-import com.ham78.app.service.TalkService
-import com.ham78.app.ui.theme.BrandCyan
-import com.ham78.app.ui.theme.BrandPink
-import com.ham78.app.ui.theme.BrandPurple
-import com.ham78.app.ui.theme.Disconnected
-import com.ham78.app.ui.theme.PttTransmitting
-import com.ham78.app.ui.theme.Surface
-import com.ham78.app.ui.theme.SurfaceCard
-import com.ham78.app.ui.theme.TextOnPrimary
-import com.ham78.app.ui.theme.TextPrimary
-import com.ham78.app.ui.theme.TextSecondary
+import com.ham78.app.ui.EnvelopeBars
+import com.ham78.app.ui.TalkKey
+import com.ham78.app.ui.theme.*
+import kotlinx.coroutines.launch
 
-/**
- * 对讲页：消息记录 + 底部这一条操作。
- * 频道名和发射/接收在顶栏，这里不再重复。
- * 默认是圆形按住说话；点「文字」换成输入框，点麦克风回到按键。
- * 同一时间只加入一个房间；在频道页点其它服务器的频道会切过去并回到本页。
- */
 @Composable
 fun PttScreen(
     activeServer: ServerConnection?,
     isTransmitting: Boolean,
-    messages: List<MessageStore.TextMessage>,
-    onSendMessage: (String) -> Unit,
+    messages: List<TextMessage>,
+    onSendMessage: suspend (String) -> Boolean,
     onSendLocation: () -> Unit,
-    onPressPtt: () -> Unit,
+    onPressPtt: () -> Boolean,
     onReleasePtt: () -> Unit,
-    listenLines: List<String> = emptyList(),
-    speakingBars: List<SpeakingBar> = emptyList(),
-    onOpenListen: () -> Unit = {},
-    onReplayVoice: (String) -> Unit = {},
-    playingVoiceClipId: String? = null,
-    talkService: TalkService? = null   // 发送工具面板需要；测试环境可为空
-) {
-    var inputText by remember { mutableStateOf("") }
-    var voiceMode by rememberSaveable { mutableStateOf(true) }
-    val online = activeServer?.isOnline == true
-
-    // 发送工具面板的开关状态：必须声明在顶层。
-    // 之前声明在底部输入栏 Row 的 lambda 里，那个 lambda 每次重组都会重新执行，
-    // 面板刚打开就被重置成 false（表现为「点开就闪退／关不掉」）。
-    var showTools by remember { mutableStateOf(false) }
-
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
-        if (messages.isNotEmpty()) {
-            val lastMsg = messages.last()
-            val isAtBottom = !listState.canScrollForward ||
-                (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= messages.size - 3
-            if (lastMsg.isSelf || isAtBottom) {
-                listState.animateScrollToItem(messages.size - 1)
-            }
-        }
-    }
-
-    Scaffold(containerColor = Color.Transparent) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-        ) {
-            speakingBars.forEach { bar ->
-                LiveVoiceBar(bar = bar)
-            }
-            if (listenLines.isNotEmpty()) {
-                Text(
-                    text = "同时收听  ${listenLines.joinToString("  ·  ")}",
-                    fontSize = 12.sp,
-                    color = BrandPurple,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenListen)
-                        .padding(top = 8.dp, bottom = 4.dp)
-                )
-            } else {
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            // 消息列表
-            if (messages.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Send,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = TextSecondary.copy(alpha = 0.3f)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = if (online) "收到的语音和文字会显示在这里" else "还没有连上服务器",
-                            fontSize = 15.sp,
-                            color = TextSecondary
-                        )
-                        Text(
-                            text = if (online) "按住下方按钮说话，或切到文字" else "到「服务器」页连接一台",
-                            fontSize = 12.sp,
-                            color = TextSecondary.copy(alpha = 0.6f),
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    state = listState,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(messages, key = { it.id }) { msg ->
-                        MessageBubble(
-                            message = msg,
-                            onReplayVoice = onReplayVoice,
-                            playingVoiceClipId = playingVoiceClipId
-                        )
-                    }
-                    item { Spacer(modifier = Modifier.height(4.dp)) }
-                }
-            }
-
-            TalkComposer(
-                online = online,
-                voiceMode = voiceMode,
-                onVoiceModeChange = { voiceMode = it },
-                isTransmitting = isTransmitting,
-                inputText = inputText,
-                onInputChange = { inputText = it },
-                onSend = {
-                    if (inputText.isNotBlank()) {
-                        onSendMessage(inputText.trim())
-                        inputText = ""
-                    }
-                },
-                onSendLocation = onSendLocation,
-                onOpenTools = { showTools = true },
-                onPressPtt = onPressPtt,
-                onReleasePtt = onReleasePtt
-            )
-            if (showTools) {
-                talkService?.let { svc ->
-                    TransmitToolsDialog(
-                        talkService = svc,
-                        onDismiss = { showTools = false }
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * 对讲页底部只有一条：要么按住说话，要么打字。两套叠在一起会把消息列表挤没。
- */
-@Composable
-private fun TalkComposer(
-    online: Boolean,
-    voiceMode: Boolean,
-    onVoiceModeChange: (Boolean) -> Unit,
-    isTransmitting: Boolean,
-    inputText: String,
-    onInputChange: (String) -> Unit,
-    onSend: () -> Unit,
-    onSendLocation: () -> Unit,
+    hasMicrophone: Boolean,
+    onRequestMicrophone: () -> Unit,
     onOpenTools: () -> Unit,
-    onPressPtt: () -> Unit,
-    onReleasePtt: () -> Unit
+    onOpenServers: () -> Unit,
+    onOpenListen: () -> Unit,
+    onReplayVoice: (String) -> Unit,
+    playingVoiceClipId: String?,
+    listenLines: List<String> = emptyList(),
+    liveLines: List<String> = emptyList(),
+    compact: Boolean = false,
+    multiServer: Boolean = false,
+    signal: String? = null
 ) {
-    if (online && !voiceMode) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .padding(vertical = 8.dp),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = { onVoiceModeChange(true) },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.Mic,
-                        contentDescription = "切换到按住说话",
-                        tint = BrandPurple,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onOpenTools,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.Apps,
-                        contentDescription = "发送工具",
-                        tint = BrandPurple,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onSendLocation,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.LocationOn,
-                        contentDescription = "发送位置",
-                        tint = BrandCyan,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                TextField(
-                    value = inputText,
-                    onValueChange = onInputChange,
-                    placeholder = {
-                        Text("输入消息...", color = TextSecondary.copy(alpha = 0.5f), fontSize = 14.sp)
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        cursorColor = BrandPurple
-                    ),
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp)
-                )
-                IconButton(
-                    onClick = onSend,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .padding(2.dp)
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "发送",
-                        tint = if (inputText.isNotBlank()) BrandPurple else TextSecondary.copy(alpha = 0.4f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+    val online = activeServer?.isOnline == true
+    var typing by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable(activeServer?.serverId, activeServer?.currentRoomId) { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val list = rememberLazyListState()
+    val lastId = messages.lastOrNull()?.id
+    // 最新消息总在反向列表的第 0 项。跟随底部时，连发、键盘和实时条都不会挤走新消息。
+    // 上翻查历史时由稳定消息 ID 锚定位置，自己发送或显式点击才跳回底部。
+    var followLatest by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress to list.firstVisibleItemIndex }.collect { (scrolling, index) ->
+            if (scrolling) followLatest = index == 0
         }
-        return
     }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            if (online) {
-                IconButton(onClick = onOpenTools, modifier = Modifier.size(44.dp)) {
-                    Icon(
-                        Icons.Filled.Apps,
-                        contentDescription = "发送工具",
-                        tint = BrandPurple,
-                        modifier = Modifier.size(22.dp)
-                    )
+    LaunchedEffect(lastId) {
+        if (messages.isNotEmpty() && (followLatest || messages.last().isSelf)) {
+            list.scrollToItem(0)
+            followLatest = true
+        }
+    }
+    fun send() {
+        val text = draft.trim()
+        if (sending || text.isEmpty() || !online) return
+        sending = true
+        scope.launch {
+            try {
+                if (onSendMessage(text)) {
+                    if (draft.trim() == text) draft = ""
+                } else {
+                    Toast.makeText(context, "发送失败，已保留输入内容", Toast.LENGTH_SHORT).show()
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+            } finally {
+                sending = false
             }
-            RoundPttButton(
-                isConnected = online,
-                isTransmitting = isTransmitting,
-                onPress = onPressPtt,
-                onRelease = onReleasePtt
-            )
-            if (online) {
-                Spacer(modifier = Modifier.width(8.dp))
-                IconButton(onClick = onSendLocation, modifier = Modifier.size(44.dp)) {
-                    Icon(
-                        Icons.Filled.LocationOn,
-                        contentDescription = "发送位置",
-                        tint = BrandCyan,
-                        modifier = Modifier.size(22.dp)
-                    )
+        }
+    }
+    BackHandler(enabled = typing) { typing = false }
+    val history: @Composable (Modifier, Boolean) -> Unit = { modifier, short ->
+        Column(modifier) {
+            if (!short && (liveLines.isNotEmpty() || listenLines.isNotEmpty())) {
+                val info = if (liveLines.isNotEmpty()) liveLines.joinToString("  ·  ")
+                    else "同时收听  " + listenLines.joinToString("  ·  ")
+                Row(
+                    Modifier.fillMaxWidth().background(SurfaceCard).clickable(
+                        role = Role.Button, onClickLabel = "查看收听频道", onClick = onOpenListen
+                    ).heightIn(min = 48.dp).padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Headphones, null, Modifier.size(18.dp), tint = BrandPurple)
+                    Spacer(Modifier.width(8.dp))
+                    Text(info, Modifier.weight(1f), fontSize = 13.sp, color = BrandPurple,
+                        maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Rounded.ChevronRight, null, tint = BrandPurple)
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (messages.isEmpty()) {
+                    EmptyConversation(online, onOpenServers, compact)
+                } else {
+                    LazyColumn(
+                        state = list, reverseLayout = true,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = if (compact) 14.dp else 18.dp,
+                            vertical = if (compact) 12.dp else 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 11.dp else 16.dp, Alignment.Top)
+                    ) {
+                        items(messages.asReversed(), key = { it.id }) { message ->
+                            MessageBubble(
+                                message, onReplayVoice, playingVoiceClipId,
+                                showServer = multiServer || message.serverId != activeServer?.serverId
+                            )
+                        }
+                    }
+                    if (!followLatest && list.canScrollBackward) {
+                        FilledTonalIconButton(
+                            onClick = {
+                                scope.launch {
+                                    list.animateScrollToItem(0)
+                                    followLatest = true
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                        ) { Icon(Icons.Rounded.KeyboardArrowDown, "跳到最新消息") }
+                    }
                 }
             }
         }
-        if (online) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onVoiceModeChange(false) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.Keyboard,
-                    contentDescription = null,
-                    tint = TextSecondary,
-                    modifier = Modifier.size(16.dp)
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val sideBySide = maxWidth >= 480.dp && maxHeight < 300.dp && !typing
+        val small = maxHeight < 210.dp && !sideBySide
+        val minimal = maxHeight < 113.dp || small
+        val controls: @Composable () -> Unit = {
+            fun startTyping() { typing = true }
+            if (typing && online) {
+                MessageEditor(
+                    draft, sending, onChange = { draft = it }, onSend = ::send,
+                    onVoiceMode = { typing = false }, onTools = onOpenTools
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("文字", fontSize = 13.sp, color = TextSecondary)
+            } else if (minimal && online) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MoreActions(!isTransmitting, onOpenTools, ::startTyping, onSendLocation)
+                    TalkKey(
+                        true, isTransmitting, hasMicrophone, onRequestMicrophone,
+                        onPressPtt, onReleasePtt, Modifier.weight(1f), compact = true, signal = signal
+                    )
+                }
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                        .padding(top = 6.dp, bottom = if (compact) 7.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
+                ) {
+                    if (online) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ComposerAction(Icons.Outlined.GridView, "工具", !isTransmitting, onOpenTools)
+                            ComposerAction(Icons.Outlined.Keyboard, "文字", !isTransmitting, ::startTyping)
+                            ComposerAction(Icons.Outlined.LocationOn, "位置", !isTransmitting, onSendLocation)
+                        }
+                    } else if (messages.isNotEmpty()) {
+                        TextButton(onClick = onOpenServers, modifier = Modifier.fillMaxWidth()) {
+                            Text("前往服务器")
+                            Icon(Icons.Rounded.ChevronRight, null)
+                        }
+                    }
+                    if (online || !minimal) {
+                        TalkKey(
+                            online, isTransmitting, hasMicrophone, onRequestMicrophone,
+                            onPressPtt, onReleasePtt, compact = compact, signal = signal
+                        )
+                    }
+                }
+            }
+        }
+        if (sideBySide && online) {
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                history(Modifier.weight(1f).fillMaxHeight(), true)
+                VerticalDivider()
+                Box(Modifier.fillMaxWidth(0.46f)) { controls() }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                history(Modifier.weight(1f).fillMaxWidth(), small)
+                controls()
             }
         }
     }
 }
 
 @Composable
-private fun RoundPttButton(
-    isConnected: Boolean,
-    isTransmitting: Boolean,
-    onPress: () -> Unit,
-    onRelease: () -> Unit
+private fun MoreActions(
+    enabled: Boolean, tools: () -> Unit, keyboard: () -> Unit, location: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
-    val pulseScale = rememberPulseScale(isTransmitting)
-    val label = when {
-        isTransmitting -> "松开停止"
-        isConnected -> "按住说话"
-        else -> "未连接"
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = enabled) {
+            Icon(Icons.Rounded.MoreHoriz, "更多操作", tint = BrandPurple)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf("工具" to tools, "文字" to keyboard, "位置" to location).forEach { (title, action) ->
+                DropdownMenuItem(text = { Text(title) }, onClick = { open = false; action() })
+            }
+        }
     }
-    Box(
-        modifier = Modifier
-            .size(104.dp)
-            .scale(if (isTransmitting) pulseScale else 1f),
+}
+
+@Composable
+private fun EmptyConversation(online: Boolean, onOpenServers: () -> Unit, compact: Boolean) {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        if (!compact) {
+            Box(Modifier.size(72.dp).clip(CircleShape).background(SurfaceElevated),
+                contentAlignment = Alignment.Center) {
+                Icon(
+                    if (online) Icons.Outlined.GraphicEq else Icons.Outlined.CellTower,
+                    null, Modifier.size(36.dp), tint = BrandPurple
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+        Text(
+            if (online) "等待第一条通联" else "连接后即可对讲",
+            color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(6.dp))
+        if (online) {
+            Text("按住下方话键说话，松开结束", fontSize = 14.sp, color = TextSecondary)
+        } else {
+            FilledTonalButton(onClick = onOpenServers, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("前往服务器")
+                Icon(Icons.Rounded.ChevronRight, null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.ComposerAction(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    val tint = if (enabled) Color(0xFF51216D) else TextSecondary
+    BoxWithConstraints(
+        Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(SurfaceElevated)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
-        // 载波辐射画在圆按钮外层，才能扩散到按钮轮廓之外
-        CarrierRipples(
-            transmitting = isTransmitting && isConnected,
-            color = PttTransmitting,
-            modifier = Modifier.size(104.dp)
-        )
-        Box(
-            modifier = Modifier
-                .size(104.dp)
-                .shadow(
-                    elevation = if (isConnected) 10.dp else 2.dp,
-                    shape = CircleShape,
-                    ambientColor = if (isTransmitting) PttTransmitting else BrandPurple,
-                    spotColor = if (isTransmitting) PttTransmitting else BrandPurple
-                )
-                .clip(CircleShape)
-                .background(
-                    when {
-                        isTransmitting -> PttTransmitting
-                        isConnected -> BrandPurple
-                        else -> Disconnected
-                    }
-                )
-                .holdToTalk(isConnected, haptic, onPress, onRelease),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    if (isConnected) Icons.Filled.Mic else Icons.Filled.MicOff,
-                    contentDescription = null,
-                    tint = TextOnPrimary,
-                    modifier = Modifier.size(28.dp)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = label,
-                    color = TextOnPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
+        val showIcon = maxWidth >= 32.dp + 32.dp * LocalDensity.current.fontScale
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showIcon) {
+                Icon(icon, null, Modifier.size(23.dp), tint = tint)
+                Spacer(Modifier.width(7.dp))
             }
+            Text(label, color = tint, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
         }
     }
 }
 
 @Composable
-fun MessageBubble(
-    message: MessageStore.TextMessage,
-    onReplayVoice: (String) -> Unit = {},
-    playingVoiceClipId: String? = null
+private fun MessageEditor(
+    draft: String, sending: Boolean, onChange: (String) -> Unit,
+    onSend: () -> Unit, onVoiceMode: () -> Unit, onTools: () -> Unit
 ) {
-    val isPlayableVoice = message.type == MessageStore.MessageType.VOICE &&
-        message.voiceClipId.isNotEmpty()
-    val isPlayingThisVoice = isPlayableVoice &&
-        playingVoiceClipId != null &&
-        playingVoiceClipId == message.voiceClipId
-
+    val focus = remember { FocusRequester() }
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = if (message.isSelf) Arrangement.End else Arrangement.Start
-    ) {
-        if (!message.isSelf) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when (message.type) {
-                            MessageStore.MessageType.VOICE -> BrandPink.copy(alpha = 0.3f)
-                            MessageStore.MessageType.LOCATION -> BrandCyan.copy(alpha = 0.3f)
-                            else -> BrandPurple.copy(alpha = 0.3f)
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = message.callsign.firstOrNull()?.toString() ?: "?",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-        }
-
-        Column(
-            modifier = Modifier
-                .widthIn(max = if (message.type == MessageStore.MessageType.LOCATION) 300.dp else 280.dp)
-                .clip(
-                    RoundedCornerShape(
-                        topStart = if (message.isSelf) 14.dp else 4.dp,
-                        topEnd = if (message.isSelf) 4.dp else 14.dp,
-                        bottomStart = 14.dp,
-                        bottomEnd = 14.dp
-                    )
-                )
-                .background(
-                    if (message.isSelf) BrandPurple.copy(alpha = 0.85f)
-                    else SurfaceCard
-                )
-                .then(
-                    if (isPlayableVoice) Modifier.clickable { onReplayVoice(message.voiceClipId) }
-                    else Modifier
-                )
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            if (!message.isSelf) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "${message.callsign}-${message.ssid}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BrandPurple
-                    )
-                    if (message.dmrId != 0) {
-                        Text(
-                            text = "DMR ${message.dmrId}",
-                            fontSize = 10.sp,
-                            color = TextSecondary
-                        )
-                    }
-                    if (message.serverName.isNotEmpty()) {
-                        Text(
-                            text = message.serverName,
-                            fontSize = 10.sp,
-                            color = TextSecondary.copy(alpha = 0.5f)
-                        )
-                    }
-                }
-                if (!message.mdcLabel.isNullOrEmpty()) {
-                    Text(
-                        text = message.mdcLabel,
-                        fontSize = 10.sp,
-                        color = BrandPurple,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                val deviceName = DevModel.name(message.devModel)
-                if (deviceName.isNotEmpty()) {
-                    Text(
-                        text = deviceName,
-                        fontSize = 10.sp,
-                        color = TextSecondary
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-            }
-
-            when (message.type) {
-                MessageStore.MessageType.VOICE -> {
-                    val seconds = message.voiceDurationMs / 1000f
-                    // 14 根包络柱 + 时长 + 编码，96dp 塞不下，起点抬到 156dp；
-                    // 仍远窄于气泡上限 280dp，不改变消息流的观感
-                    val barWidth = (156 + seconds * 16f).coerceIn(156f, 250f).dp
-                    // 包络只在首帧算一次：60 秒 PCM 扫一遍约 1ms，
-                    // 每帧重算会拖慢滚动。剪辑被 LRU 淘汰时退回固定形状。
-                    val envelope = remember(message.voiceClipId) {
-                        if (!isPlayableVoice) null
-                        else com.ham78.app.audio.VoiceClipStore.get(message.voiceClipId)
-                            ?.let { com.ham78.app.audio.VoiceClipStore.envelopeOf(it, 14) }
-                    }
-                    Row(
-                        modifier = Modifier.width(barWidth),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isPlayingThisVoice) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (isPlayingThisVoice) "暂停" else "回放语音",
-                            tint = if (message.isSelf) TextOnPrimary else BrandPurple,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        EnvelopeBars(
-                            bars = envelope ?: emptyList(),
-                            color = if (message.isSelf) TextOnPrimary else BrandPurple,
-                            height = 18.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (seconds > 0) "${kotlin.math.ceil(seconds.toDouble()).toInt()}″" else message.content,
-                            color = if (message.isSelf) TextOnPrimary else TextPrimary,
-                            fontSize = 14.sp
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        Text(
-                            text = if (message.opus) "Opus" else "G.711",
-                            fontSize = 10.sp,
-                            color = if (message.isSelf) TextOnPrimary.copy(alpha = 0.7f) else TextSecondary
-                        )
-                    }
-                }
-                MessageStore.MessageType.LOCATION -> {
-                    LocationBubbleContent(
-                        content = message.content,
-                        isSelf = message.isSelf
-                    )
-                }
-                else -> {
-                    Text(
-                        text = message.content,
-                        color = if (message.isSelf) TextOnPrimary else TextPrimary,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp
-                    )
-                }
-            }
-
-            Text(
-                text = message.timestamp,
-                fontSize = 10.sp,
-                color = if (message.isSelf) TextOnPrimary.copy(alpha = 0.6f) else TextSecondary.copy(alpha = 0.6f),
-                modifier = Modifier.align(Alignment.End)
-            )
-        }
-    }
-}
-
-/** 正在接收的一条语音。时长按收到的声音累计，条的宽度跟着变长。 */
-data class SpeakingBar(
-    val key: String,
-    val title: String,
-    val durationMs: Long,
-    val opus: Boolean,
-    val dmrId: Int = 0,
-    val mdcLabel: String = ""
-)
-
-@Composable
-private fun LiveVoiceBar(bar: SpeakingBar) {
-    val seconds = bar.durationMs / 1000f
-    val target = (96 + seconds * 16f).coerceIn(96f, 260f).dp
-    val width by animateDpAsState(target, tween(200), label = "liveVoiceWidth")
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Text(
-            text = bar.title,
-            fontSize = 11.sp,
-            color = BrandPurple,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        val beside = listOf(
-            if (bar.dmrId != 0) "DMR ${bar.dmrId}" else "",
-            bar.mdcLabel
-        ).filter { it.isNotEmpty() }
-        if (beside.isNotEmpty()) {
-            Text(
-                text = beside.joinToString("  "),
-                fontSize = 10.sp,
-                color = TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = BrandPurple.copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, BrandPurple.copy(alpha = 0.7f)),
-            modifier = Modifier.width(width)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VoiceWaveformBars(isPlaying = true, color = BrandPurple)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "${kotlin.math.ceil(seconds.toDouble()).toInt()}″",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = if (bar.opus) "Opus" else "G.711",
-                    fontSize = 10.sp,
-                    color = TextSecondary
-                )
-            }
-        }
-        Text(
-            text = "正在接收",
-            fontSize = 10.sp,
-            color = BrandPurple,
-            modifier = Modifier.padding(top = 2.dp)
-        )
-    }
-}
-
-/**
- * 语音跳动声波波形小组件
- *
- * 静止态绝不创建 rememberInfiniteTransition：消息列表可能有几百条语音气泡，
- * 每条挂一个无限动画时钟会让整个列表每帧重组（UI 卡顿的主因）。
- */
-@Composable
-fun VoiceWaveformBars(
-    isPlaying: Boolean,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    if (!isPlaying) {
-        // 静止波形：直接画三根固定高度的小条，零动画开销
-        Row(
-            modifier = modifier.height(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf(5f, 9f, 6f).forEach { h ->
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height(h.dp)
-                        .clip(RoundedCornerShape(1.5.dp))
-                        .background(color.copy(alpha = 0.4f))
-                )
-            }
-        }
-        return
-    }
-
-    val transition = rememberInfiniteTransition(label = "voiceWave")
-    val h1 by transition.animateFloat(
-        initialValue = 4f,
-        targetValue = 14f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(280, easing = EaseInOutCubic),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "h1"
-    )
-    val h2 by transition.animateFloat(
-        initialValue = 12f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(340, easing = EaseInOutCubic),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "h2"
-    )
-    val h3 by transition.animateFloat(
-        initialValue = 6f,
-        targetValue = 16f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(240, easing = EaseInOutCubic),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "h3"
-    )
-
-    Row(
-        modifier = modifier.height(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        listOf(h1, h2, h3).forEach { h ->
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(h.dp)
-                    .clip(RoundedCornerShape(1.5.dp))
-                    .background(color.copy(alpha = 0.9f))
+        IconButton(onClick = onVoiceMode) { Icon(Icons.Rounded.Mic, "返回对讲", tint = BrandPurple) }
+        OutlinedTextField(
+            value = draft, onValueChange = onChange,
+            modifier = Modifier.weight(1f).focusRequester(focus),
+            placeholder = { Text("输入消息", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { onSend() }),
+            singleLine = true, shape = RoundedCornerShape(20.dp),
+            trailingIcon = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 320) {{
+                IconButton(onClick = onTools) { Icon(Icons.Outlined.GridView, "发送工具") }
+            }} else null
+        )
+        FilledIconButton(onClick = onSend, enabled = draft.isNotBlank() && !sending) {
+            Icon(Icons.AutoMirrored.Rounded.Send, "发送")
+        }
+    }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+@Composable
+internal fun MessageBubble(
+    message: TextMessage,
+    onReplayVoice: (String) -> Unit,
+    playingVoiceClipId: String?,
+    showServer: Boolean
+) {
+    val self = message.isSelf
+    val voice = message.type == MessageType.VOICE
+    val envelope = remember(message.voiceClipId) {
+        if (voice && message.voiceClipId.isNotBlank()) VoiceClipStore.get(message.voiceClipId)
+            ?.let { VoiceClipStore.envelopeOf(it, 15) }
+        else null
+    }
+    val canPlay = envelope != null
+    val playing = canPlay && message.voiceClipId == playingVoiceClipId
+    val time = message.timestamp.take(5)
+    val meta = remember(message, showServer) {
+        listOfNotNull(
+            message.serverName.takeIf { showServer && it.isNotBlank() },
+            DevModel.name(message.devModel).takeIf { !self && it.isNotBlank() },
+            "DMR ${message.dmrId}".takeIf { !self && message.dmrId > 0 },
+            message.mdcLabel?.takeIf { it.isNotBlank() }
+        ).joinToString("  ·  ")
+    }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (self) Alignment.End else Alignment.Start) {
+        if (!self) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    message.callsign.ifEmpty { "未知呼号" } + if (message.ssid > 0) "-${message.ssid}" else "",
+                    Modifier.weight(1f, fill = false), fontSize = 16.sp, lineHeight = 21.sp,
+                    fontWeight = FontWeight.Bold, color = BrandPurple, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(time, fontSize = 14.sp, lineHeight = 18.sp, color = TextSecondary, fontWeight = FontWeight.Medium)
+            }
+        }
+        if (meta.isNotEmpty()) {
+            Text(meta, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+        }
+        if (!self || meta.isNotEmpty()) Spacer(Modifier.height(5.dp))
+        Box(
+            Modifier.widthIn(max = if (voice) 266.dp else 310.dp)
+                .clip(RoundedCornerShape(17.dp))
+                .background(if (self) MessageGradient else SolidColor(Color(0xFFF2E9FB)))
+                .then(
+                    if (canPlay) Modifier.clickable(
+                        role = Role.Button, onClickLabel = if (playing) "停止回放" else "回放语音"
+                    ) { onReplayVoice(message.voiceClipId) } else Modifier
+                ).padding(horizontal = 14.dp, vertical = if (voice) 8.dp else 10.dp)
+        ) {
+            when (message.type) {
+                MessageType.VOICE -> VoiceClip(message, envelope, playing)
+                MessageType.LOCATION -> LocationBubbleContent(message.content, self)
+                MessageType.TEXT -> Text(
+                    message.content, color = if (self) TextOnPrimary else TextPrimary,
+                    fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        if (self) {
+            Text(time, color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp,
+                modifier = Modifier.padding(top = 4.dp, end = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun VoiceClip(message: TextMessage, envelope: List<Float>?, playing: Boolean) {
+    val seconds = (message.voiceDurationMs + 999) / 1000
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 36.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (envelope == null) {
+            Icon(Icons.Outlined.History, null, tint = TextSecondary)
+            Text("语音已过期", Modifier.weight(1f), fontSize = 14.sp, color = TextSecondary)
+        } else {
+            Box(Modifier.size(34.dp).clip(CircleShape).background(BrandViolet),
+                contentAlignment = Alignment.Center) {
+                Icon(if (playing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    if (playing) "停止回放" else "回放语音", tint = Color.White)
+            }
+            Box(Modifier.weight(1f)) {
+                EnvelopeBars(envelope, Modifier.widthIn(max = 108.dp).fillMaxWidth().height(26.dp))
+            }
+        }
+        Text("$seconds″", color = Color(0xFF4B2065), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        if (LocalDensity.current.fontScale <= 1.45f) {
+            Text(
+                if (message.opus) stringResource(R.string.codec_opus) else stringResource(R.string.codec_g711), color = Color(0xFF5F3E74),
+                fontSize = 12.sp, lineHeight = 16.sp,
+                modifier = Modifier.clip(CircleShape).background(Color(0xFFE8D8F4))
+                    .padding(vertical = 2.dp, horizontal = 8.dp)
             )
         }
     }
 }
 
-/**
- * 位置卡片气泡内容：坐标高亮展示 + 快速复制 + 唤起外部地图
- */
+private val coordinatePattern = Regex("(-?\\d+(?:\\.\\d+)?)[,\\s，]+(-?\\d+(?:\\.\\d+)?)")
+
 @Composable
-fun LocationBubbleContent(
-    content: String,
-    isSelf: Boolean
-) {
+private fun LocationBubbleContent(content: String, self: Boolean) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
-
-    // 正则提取浮点数经纬度
-    val regex = Regex("(-?\\d+(?:\\.\\d+)?)[,\\s，]+(-?\\d+(?:\\.\\d+)?)")
-    val match = regex.find(content)
-    val lat = match?.groupValues?.getOrNull(1)
-    val lng = match?.groupValues?.getOrNull(2)
-
-    Column(modifier = Modifier.padding(vertical = 2.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                Icons.Filled.LocationOn,
-                contentDescription = null,
-                tint = if (isSelf) TextOnPrimary else BrandCyan,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = "位置分享",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isSelf) TextOnPrimary else BrandCyan
-            )
+    val clipboard = LocalClipboardManager.current
+    val point = remember(content) {
+        coordinatePattern.find(content)?.destructured?.let { (lat, lng) -> "$lat, $lng" }
+    }
+    val ink = if (self) TextOnPrimary else BrandPurple
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.LocationOn, null, tint = ink)
+            Text("位置分享", color = ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = if (isSelf) Color.Black.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.25f),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                if (lat != null && lng != null) {
-                    Text(
-                        text = "纬度: $lat",
-                        fontSize = 12.sp,
-                        color = if (isSelf) TextOnPrimary else TextPrimary,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "经度: $lng",
-                        fontSize = 12.sp,
-                        color = if (isSelf) TextOnPrimary else TextPrimary,
-                        fontWeight = FontWeight.Medium
-                    )
-                } else {
-                    Text(
-                        text = content,
-                        fontSize = 13.sp,
-                        color = if (isSelf) TextOnPrimary else TextPrimary
-                    )
-                }
-            }
-        }
-
-        if (lat != null && lng != null) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 复制坐标
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = (if (isSelf) TextOnPrimary else BrandPurple).copy(alpha = 0.15f),
-                    modifier = Modifier.clickable {
-                        clipboardManager.setText(AnnotatedString("$lat, $lng"))
-                        Toast.makeText(context, "坐标已复制: $lat, $lng", Toast.LENGTH_SHORT).show()
+        Text(point ?: content, color = ink, fontSize = 14.sp)
+        if (point != null) {
+            Row {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(point))
+                    Toast.makeText(context, "已复制坐标", Toast.LENGTH_SHORT).show()
+                }) { Text("复制", color = ink) }
+                TextButton(onClick = {
+                    val coords = point.replace(" ", "")
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, "geo:$coords?q=$coords".toUri()))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        Toast.makeText(context, "未找到地图应用", Toast.LENGTH_SHORT).show()
                     }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.ContentCopy,
-                            contentDescription = "复制",
-                            tint = if (isSelf) TextOnPrimary else BrandPurple,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = "复制",
-                            fontSize = 11.sp,
-                            color = if (isSelf) TextOnPrimary else BrandPurple,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                // 打开外部地图
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = (if (isSelf) TextOnPrimary else BrandCyan).copy(alpha = 0.15f),
-                    modifier = Modifier.clickable {
-                        try {
-                            val uri = Uri.parse("geo:$lat,$lng?q=$lat,$lng(业余电台位置)")
-                            val mapIntent = Intent(Intent.ACTION_VIEW, uri)
-                            context.startActivity(mapIntent)
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "未找到可用地图应用", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Map,
-                            contentDescription = "地图",
-                            tint = if (isSelf) TextOnPrimary else BrandCyan,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = "导航",
-                            fontSize = 11.sp,
-                            color = if (isSelf) TextOnPrimary else BrandCyan,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
+                }) { Text("地图", color = ink) }
             }
         }
     }

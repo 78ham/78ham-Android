@@ -39,7 +39,7 @@ class BootReceiver : BroadcastReceiver() {
                 val settings = repo.loadSettings()
                 // 用"有没有账号"判断是否自启；原来的 dmrId != 0 判断有漏洞：
                 // dmrId 只在登录成功后写入，跳过登录直接进主界面的用户永远无法开机自启
-                if (settings.autoConnect && settings.username.isNotEmpty()) {
+                if (settings.autoConnect && settings.hasSavedLogin) {
                     AppLog.d(TAG, "Auto starting TalkService")
                     val serviceIntent = Intent(appContext, TalkService::class.java)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -50,6 +50,10 @@ class BootReceiver : BroadcastReceiver() {
                 }
             } catch (e: Exception) {
                 AppLog.e(TAG, "Auto start check failed", e)
+            } catch (e: IllegalStateException) {
+                AppLog.w(TAG, "系统限制后台启动，将在打开应用时连接: ${e.message}")
+            } catch (e: SecurityException) {
+                AppLog.w(TAG, "系统限制后台录音，将在打开应用时连接: ${e.message}")
             } finally {
                 pending.finish()
                 scope.cancel()

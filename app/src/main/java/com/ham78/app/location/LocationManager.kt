@@ -33,7 +33,8 @@ class LocationManager(private val context: Context) {
         ) == PackageManager.PERMISSION_GRANTED
 
     suspend fun getCurrentLocation(): Result<Pair<Double, Double>> {
-        if (!hasLocationPermission()) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED) {
             return Result.failure(SecurityException("位置权限未授予"))
         }
 
@@ -51,8 +52,7 @@ class LocationManager(private val context: Context) {
 
             when {
                 location != null -> {
-                    AppLog.d(TAG, "获取位置成功: ${location.latitude}, ${location.longitude}")
-                    Result.success(location.latitude to location.longitude)
+                        Result.success(location.latitude to location.longitude)
                 }
                 else -> getLastKnownLocation()?.let { Result.success(it) }
                     ?: getSystemLocationFallback()?.let { Result.success(it) }
@@ -69,7 +69,8 @@ class LocationManager(private val context: Context) {
     }
 
     private suspend fun getLastKnownLocation(): Pair<Double, Double>? {
-        if (!hasLocationPermission()) return null
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED) return null
         return try {
             val location: Location? = suspendCancellableCoroutine { cont ->
                 fusedLocationClient.lastLocation
@@ -88,7 +89,8 @@ class LocationManager(private val context: Context) {
      * 通过系统 LocationManager 获取 GPS 或基站网络最后已知坐标。
      */
     private fun getSystemLocationFallback(): Pair<Double, Double>? {
-        if (!hasLocationPermission()) return null
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED) return null
         return try {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
                 ?: return null

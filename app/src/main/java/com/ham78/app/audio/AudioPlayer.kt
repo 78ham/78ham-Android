@@ -70,6 +70,7 @@ class AudioPlayer(private val context: Context) {
     private val audioQueue = LinkedBlockingQueue<ByteArray>()
     @Volatile
     private var gainMultiplier = 1.0f
+    @Volatile private var outputVolume = 1.0f
 
     private val _currentPlayingClipId = MutableStateFlow<String?>(null)
     val currentPlayingClipId: StateFlow<String?> = _currentPlayingClipId.asStateFlow()
@@ -130,6 +131,7 @@ class AudioPlayer(private val context: Context) {
             }
 
             audioQueue.clear()
+            audioTrack?.setVolume(outputVolume)
             audioTrack?.play()
             isPlaying.set(true)
 
@@ -298,6 +300,7 @@ class AudioPlayer(private val context: Context) {
             track.release()
             throw IllegalStateException("Replay AudioTrack not initialized")
         }
+        track.setVolume(outputVolume)
         return track
     }
 
@@ -319,9 +322,10 @@ class AudioPlayer(private val context: Context) {
     }
 
     fun setVolume(volume: Float) {
-        val clampedVolume = volume.coerceIn(0f, 1f)
+        outputVolume = volume.coerceIn(0f, 1f)
         try {
-            audioTrack?.setVolume(clampedVolume)
+            audioTrack?.setVolume(outputVolume)
+            replayTrack?.setVolume(outputVolume)
         } catch (e: Exception) {
             AppLog.e(TAG, "Set volume failed", e)
         }

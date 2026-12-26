@@ -57,7 +57,8 @@ class UdpClient {
     // 之前恒 0，接收端（小程序/桌面）和部分服务器把整段语音当成无效流丢弃。
     private var voicePacketCount = 0
 
-    private var lastPacketTime = 0L
+    @Volatile private var lastPacketTime = 0L
+    @Volatile private var joinedRoom: Int? = null
     private var reconnectAttempts = 0
     private var lastSendWarnTime = 0L
 
@@ -121,7 +122,8 @@ class UdpClient {
             }
 
             isRunning.set(true)
-            lastPacketTime = System.currentTimeMillis()
+            lastPacketTime = 0L
+            if (caller == null) joinedRoom = null
             reconnectAttempts = 0
 
             startReceiving(clientScope)
@@ -129,6 +131,8 @@ class UdpClient {
             startConnectionMonitor(clientScope)
 
             _connectionState.value = ConnectionState.CONNECTED
+            // 新 socket 通常使用不同端口，按最后一次成功的换台/只听选择重新订阅。
+            joinedRoom?.let { sendJoinRoom(it) }
             AppLog.d(TAG, "Connected to $serverHost:$port (DMR:$dmrId)")
             true
         } catch (e: Exception) {
@@ -191,22 +195,22 @@ class UdpClient {
         }
     }
 
-    fun sendAudioData(audioData: ByteArray, isOpus: Boolean = false) {
+    fun sendAudioData(audioData: ByteArray, isOpus: Boolean = false): Boolean {
         if (_connectionState.value != ConnectionState.CONNECTED) {
             warnThrottled("sendAudioData: not connected")
-            return
+            return false
         }
         val type = if (isOpus) Nrl21Protocol.TYPE_OPUS else Nrl21Protocol.TYPE_VOICE
         val count = voicePacketCount
         voicePacketCount = (voicePacketCount + 1) and 0xFFFF   // 16bit 回绕
         val packet = Nrl21Protocol.createPacket(type, callsign, ssid, devModel, dmrId, audioData, count)
-        if (!sendPacket(packet)) {
-            warnThrottled("sendAudioData: sendPacket failed, size=${packet.size}")
-        }
+        val sent = sendPacket(packet)
+        if (!sent) warnThrottled("sendAudioData: sendPacket failed, size=${packet.size}")
+        return sent
     }
 
-    fun sendJoinRoom(roomId: Int) {
-        if (_connectionState.value != ConnectionState.CONNECTED) return
+    fun sendJoinRoom(roomId: Int): Boolean {
+        if (!isConnected()) return false
 
         val data = ByteArray(5).apply {
             this[0] = 0x01
@@ -216,10 +220,16 @@ class UdpClient {
             this[4] = (roomId and 0xFF).toByte()
         }
 
-        sendPacket(Nrl21Protocol.createPacket(Nrl21Protocol.TYPE_JOIN_GROUP, callsign, ssid, devModel, dmrId, data))
+        val sent = sendPacket(Nrl21Protocol.createPacket(
+            Nrl21Protocol.TYPE_JOIN_GROUP, callsign, ssid, devModel, dmrId, data
+        ))
+        if (sent) joinedRoom = roomId
+        return sent
     }
 
     private fun startReceiving(scope: CoroutineScope) {
+        // 绑定本次连接，旧 socket 关闭时不能把读失败或延迟到达的数据带到新连接。
+        val source = socket ?: return
         receiveJob = scope.launch {
             val buffer = ByteArray(BUFFER_SIZE)
             val packet = DatagramPacket(buffer, buffer.size)
@@ -228,12 +238,11 @@ class UdpClient {
                 try {
                     // 必须每次重置缓冲与长度，防止上次短包导致后续长语音包被截断
                     packet.setData(buffer, 0, buffer.size)
-                    socket?.receive(packet) ?: break
-
-                    lastPacketTime = System.currentTimeMillis()
-
+                    source.receive(packet)
+                    if (!isActive || source !== socket) break
                     val data = packet.data.copyOf(packet.length)
                     Nrl21Protocol.decodePacket(data)?.let { nrlPacket ->
+                        lastPacketTime = System.currentTimeMillis()
                         packetListener?.onPacketReceived(nrlPacket)
                     }
                 } catch (_: SocketTimeoutException) {
@@ -242,9 +251,8 @@ class UdpClient {
                 } catch (_: CancellationException) {
                     break
                 } catch (e: Exception) {
-                    if (isRunning.get()) {
-                        AppLog.e(TAG, "Receive error", e)
-                    }
+                    if (!isActive || !isRunning.get() || source.isClosed || source !== socket) break
+                    AppLog.e(TAG, "Receive error", e)
                 }
             }
         }
@@ -270,11 +278,13 @@ class UdpClient {
 
     private fun startConnectionMonitor(scope: CoroutineScope) {
         monitorJob = scope.launch {
+            val openedAt = System.currentTimeMillis()
             while (isRunning.get() && isActive) {
                 try {
                     val now = System.currentTimeMillis()
-                    if (now - lastPacketTime > CONNECTION_TIMEOUT_MS) {
-                        AppLog.w(TAG, "Connection timeout - no packets for ${now - lastPacketTime}ms")
+                    val silentMs = now - maxOf(openedAt, lastPacketTime)
+                    if (silentMs > CONNECTION_TIMEOUT_MS) {
+                        AppLog.w(TAG, "Connection timeout - no packets for ${silentMs}ms")
                         packetListener?.onConnectionLost()
                         handleTimeout()
                         break

@@ -33,7 +33,8 @@ class PttController(private val context: Context) {
         private val PTT_KEYCODES = setOf(
             KEYCODE_PTT,
             KEYCODE_D12_PTT,
-            113, 368, 270, 531, 532, 217,
+            // 113 在普通键盘上是左 Ctrl，只允许 D12 配置或用户显式映射。
+            368, 270, 531, 532, 217,
             KeyEvent.KEYCODE_HEADSETHOOK,
             KeyEvent.KEYCODE_MEDIA_PLAY,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
@@ -169,7 +170,7 @@ class PttController(private val context: Context) {
     private fun createWakeLock() {
         if (wakeLock == null && !isReleased) {
             wakeLock = powerManager.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                PowerManager.PARTIAL_WAKE_LOCK,
                 WAKE_LOCK_TAG
             ).apply { setReferenceCounted(false) }
         }
@@ -203,7 +204,10 @@ class PttController(private val context: Context) {
         }
 
         try {
-            context.registerReceiver(mediaButtonReceiver, IntentFilter(Intent.ACTION_MEDIA_BUTTON))
+            androidx.core.content.ContextCompat.registerReceiver(
+                context, mediaButtonReceiver, IntentFilter(Intent.ACTION_MEDIA_BUTTON),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
         } catch (_: Exception) { }
 
         mtkPttReceiver = object : BroadcastReceiver() {

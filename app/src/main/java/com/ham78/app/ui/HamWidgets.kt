@@ -20,26 +20,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.ham78.app.ui.theme.BrandPurple
-import com.ham78.app.ui.theme.Divider
+import com.ham78.app.ui.theme.Surface
 import com.ham78.app.ui.theme.SurfaceCard
 import com.ham78.app.ui.theme.TextPrimary
 import com.ham78.app.ui.theme.TextSecondary
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun hamFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = BrandPurple,
-    unfocusedBorderColor = Divider,
+    unfocusedBorderColor = Color(0xFFCDBFD9),
+    focusedContainerColor = Surface,
+    unfocusedContainerColor = Surface,
     focusedTextColor = TextPrimary,
     unfocusedTextColor = TextPrimary,
     cursorColor = BrandPurple,
-    focusedLabelColor = TextSecondary,
+    focusedLabelColor = BrandPurple,
     unfocusedLabelColor = TextSecondary
 )
 
@@ -85,28 +88,34 @@ fun UserAvatar(
 
 fun avatarFile(context: Context): File = File(context.filesDir, "avatar.jpg")
 
-/** 把选中的照片压到 512KB 以内，和注册页的执照限制一致。 */
-fun compressJpeg(context: Context, uri: Uri, dest: File, maxBytes: Int = 512 * 1024): File {
+/** 先仅解码尺寸，再选择不小于 1 的采样率。头像、执照和 SSTV 共用。 */
+internal fun sampledBitmap(context: Context, uri: Uri): Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-    var sample = 1
     val longest = maxOf(bounds.outWidth, bounds.outHeight)
+    require(longest > 0) { "无法读取图片" }
+    var sample = 1
     while (longest / sample > 1280) sample *= 2
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-    val bitmap = context.contentResolver.openInputStream(uri)?.use {
-        BitmapFactory.decodeStream(it, null, opts)
-    } ?: throw IllegalArgumentException("无法读取图片")
-    var quality = 80
-    dest.parentFile?.mkdirs()
-    while (quality >= 40) {
-        FileOutputStream(dest).use { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }
-        if (dest.length() <= maxBytes) break
-        quality -= 20
-    }
-    bitmap.recycle()
-    if (dest.length() > maxBytes) {
-        dest.delete()
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        ?: throw IllegalArgumentException("无法读取图片")
+}
+
+/** 压缩成功才写入，避免选择过大照片时误删现有头像。 */
+fun compressJpeg(context: Context, uri: Uri, dest: File, maxBytes: Int = 512 * 1024): File {
+    val bitmap = sampledBitmap(context, uri)
+    try {
+        val encoded = ByteArrayOutputStream()
+        for (quality in 80 downTo 40 step 20) {
+            encoded.reset()
+            if (bitmap.compress(Bitmap.CompressFormat.JPEG, quality, encoded) && encoded.size() <= maxBytes) {
+                dest.parentFile?.mkdirs()
+                dest.outputStream().use { encoded.writeTo(it) }
+                return dest
+            }
+        }
         throw IllegalArgumentException("图片过大，请换一张")
+    } finally {
+        bitmap.recycle()
     }
-    return dest
 }

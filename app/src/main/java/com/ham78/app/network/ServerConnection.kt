@@ -60,4 +60,9 @@ data class ServerConnection(
     }
 
     val isOnline: Boolean get() = connectionState == ConnectionState.CONNECTED
+
+    /** 切换频道后，旧频道的名字和在线名单不再有效。 */
+    fun inRoom(id: Int): ServerConnection = if (id == currentRoomId) this else copy(
+        currentRoomId = id, currentGroupName = "", onlineCount = 0, onlineDevices = emptyList()
+    )
 }

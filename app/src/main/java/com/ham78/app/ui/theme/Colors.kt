@@ -1,47 +1,71 @@
 package com.ham78.app.ui.theme
 
-import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
-// 品牌渐变色
-val BrandOrange = Color(0xFFF6B25D)
-val BrandPink = Color(0xFFFF8A7A)
-val BrandPurple = Color(0xFFD65AD1)
-val BrandViolet = Color(0xFF8B4DDB)
-val BrandBlue = Color(0xFF4C8FEF)
-val BrandCyan = Color(0xFF4ED6D0)
+// 沿用启动图标的粉紫蓝色带，正文和交互色加深，确保浅底上的对比度。
+val Background = Color(0xFFFDFAFF)
+val Surface = Color.White
+val SurfaceCard = Color(0xFFF5EFFB)
+val SurfaceElevated = Color(0xFFF0E5FA)
+val TextPrimary = Color(0xFF281832)
+val TextSecondary = Color(0xFF695676)
+val TextOnPrimary = Color.White
+val Divider = Color(0xFFE5D8EF)
+val BrandPurple = Color(0xFF71229A)
+val BrandViolet = Color(0xFF903FC2)
+val BrandBlue = Color(0xFF3855AB)
+val BrandCyan = Color(0xFF006B74)
+val Connected = Color(0xFF007956)
+val Connecting = Color(0xFF8C5005)
+val Error = Color(0xFFB42445)
+val PttTransmitting = Color(0xFFBB1949)
 
-// 深色主题
-val Background = Color(0xFF0D1117)
-val Surface = Color(0xFF161B22)
-val SurfaceElevated = Color(0xFF1C2333)
-val SurfaceCard = Color(0xFF21283B)
-val Primary = Color(0xFF8B4DDB)
-val PrimaryDark = Color(0xFF6A3CB8)
-val Accent = Color(0xFFFF8A7A)
+val TalkGradient = Brush.verticalGradient(
+    listOf(Color(0xFFBD50D8), Color(0xFF9637C2), Color(0xFF742CAD))
+)
+val MessageGradient = Brush.horizontalGradient(listOf(Color(0xFF7F30BD), Color(0xFF9838BE)))
+val TransmitGradient = Brush.horizontalGradient(listOf(PttTransmitting, Color(0xFFD03034)))
 
-// 状态色
-val PttNormal = Color(0xFF8B4DDB)
-val PttTransmitting = Color(0xFFFF6B6B)
-val Connected = Color(0xFF3FB950)
-val Connecting = Color(0xFFD29922)
-val Disconnected = Color(0xFF8B949E)
-val Error = Color(0xFFFF6B6B)
-val Info = Color(0xFF58A6FF)
+private val RadioPalette = lightColorScheme(
+    primary = BrandPurple,
+    onPrimary = TextOnPrimary,
+    primaryContainer = SurfaceElevated,
+    onPrimaryContainer = Color(0xFF49175F),
+    secondary = BrandViolet,
+    onSecondary = TextOnPrimary,
+    secondaryContainer = SurfaceElevated,
+    onSecondaryContainer = BrandPurple,
+    tertiary = BrandCyan,
+    background = Background,
+    onBackground = TextPrimary,
+    surface = Surface,
+    onSurface = TextPrimary,
+    surfaceVariant = SurfaceCard,
+    onSurfaceVariant = TextSecondary,
+    surfaceContainer = SurfaceCard,
+    surfaceContainerHigh = Background,
+    surfaceContainerHighest = SurfaceElevated,
+    outline = Color(0xFF917F9F),
+    outlineVariant = Divider,
+    error = Error
+)
 
-// 文字
-val TextPrimary = Color(0xFFE6EDF3)
-val TextSecondary = Color(0xFF8B949E)
-val TextOnPrimary = Color(0xFFFFFFFF)
-val TextOnDark = Color(0xFFC9D1D9)
-val Divider = Color(0xFF30363D)
+private val RadioShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
+)
 
-// 服务器状态颜色
-val ServerOnline = Color(0xFF3FB950)
-val ServerOffline = Color(0xFF8B949E)
-val ServerConnecting = Color(0xFFD29922)
-
-// 渐变
-val GradientPurple = Brush.horizontalGradient(listOf(Color(0xFF8B4DDB), Color(0xFFD65AD1)))
-val GradientBlue = Brush.horizontalGradient(listOf(Color(0xFF4C8FEF), Color(0xFF4ED6D0)))
-val GradientBackground = Brush.verticalGradient(listOf(Color(0xFF0D1117), Color(0xFF161B22)))
+@Composable
+fun HamTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = RadioPalette, shapes = RadioShapes, content = content)
+}

@@ -21,7 +21,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,6 +32,7 @@ import com.ham78.app.ui.theme.Connected
 import com.ham78.app.ui.theme.SurfaceCard
 import com.ham78.app.ui.theme.TextPrimary
 import com.ham78.app.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 /**
  * 实时监听：看全部房间谁在说话，点收听只听这一路混流，不改变对讲页当前频道。
@@ -46,14 +46,17 @@ fun MonitorScreen(
     currentGroupId: Int,
     onJoin: (Int) -> Unit
 ) {
-    var connected by remember { mutableStateOf(false) }
+    var retry by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var connecting by remember(serverHost, retry, currentGroupId) { mutableStateOf(true) }
+    var connected by remember(serverHost, retry, currentGroupId) { mutableStateOf(false) }
     var rooms by remember { mutableStateOf<List<CallMonitor.MonitorRoom>>(emptyList()) }
     var stats by remember { mutableStateOf(CallMonitor.MonitorStats()) }
     val scope = rememberCoroutineScope()
-    val monitor = remember(serverHost, token, callsign, currentGroupId) {
+    val monitor = remember(serverHost, token, callsign, currentGroupId, retry) {
         CallMonitor(serverHost, token, callsign, currentGroupId) { on, list, st ->
             // WebSocket 回调不在主线程，界面状态要回到主线程再写
             scope.launch {
+                connecting = false
                 connected = on
                 rooms = list
                 stats = st
@@ -61,11 +64,21 @@ fun MonitorScreen(
         }
     }
     DisposableEffect(monitor) {
-        monitor.start()
+        try {
+            monitor.start()
+        } catch (_: IllegalArgumentException) {
+            connecting = false
+        }
         onDispose { monitor.stop() }
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        if (!connected && !connecting) {
+            Text("实时监听连接已断开", Modifier.padding(top = 24.dp),
+                color = TextPrimary, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { retry++ }) { Text("重新连接") }
+            return@Column
+        }
         Text(
             text = buildString {
                 append(if (connected) "已连接" else "正在连接")
@@ -80,11 +93,11 @@ fun MonitorScreen(
         if (token.isEmpty()) {
             Text("未登录也可以收听公共房间。加入房间需要先登录。", color = TextSecondary, fontSize = 12.sp)
         }
-        if (rooms.isEmpty()) {
+        if (connecting || rooms.isEmpty()) {
             Text(if (connected) "暂无房间" else "正在连接服务器...", color = TextSecondary, modifier = Modifier.padding(top = 24.dp))
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Adaptive(166.dp),
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -106,7 +119,7 @@ fun MonitorScreen(
                             Text(
                                 "${room.typeName}  ·  在线 ${room.online}  ·  ${if (room.active && room.speakers.isNotEmpty()) room.speakers else "空闲"}",
                                 color = if (room.active) BrandPurple else TextSecondary,
-                                fontSize = 11.sp,
+                                fontSize = 13.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )

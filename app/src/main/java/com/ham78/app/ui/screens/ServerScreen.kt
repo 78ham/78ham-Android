@@ -2,71 +2,48 @@ package com.ham78.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ham78.app.R
 import com.ham78.app.data.ServerConfig
-import com.ham78.app.network.ConnectionState
-import com.ham78.app.network.ApiClient
+import com.ham78.app.data.serverAddress
+import com.ham78.app.data.serverPort
 import com.ham78.app.network.ServerConnection
+import com.ham78.app.ui.AccountField
+import com.ham78.app.ui.HttpConfirmation
+import com.ham78.app.ui.channelName
 import com.ham78.app.ui.theme.Background
 import com.ham78.app.ui.theme.BrandPurple
 import com.ham78.app.ui.theme.Connected
+import com.ham78.app.ui.theme.Connecting
+import com.ham78.app.ui.theme.Divider
 import com.ham78.app.ui.theme.Error
-import com.ham78.app.ui.theme.ServerOffline
-import com.ham78.app.ui.theme.ServerOnline
-import com.ham78.app.ui.theme.ServerConnecting
-import com.ham78.app.ui.theme.Surface
 import com.ham78.app.ui.theme.SurfaceCard
-import com.ham78.app.ui.theme.TextOnPrimary
+import com.ham78.app.ui.theme.SurfaceElevated
 import com.ham78.app.ui.theme.TextPrimary
 import com.ham78.app.ui.theme.TextSecondary
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServerScreen(
     serverConnections: List<ServerConnection>,
@@ -78,413 +55,197 @@ fun ServerScreen(
     onAddServer: (ServerConfig) -> Unit,
     onRemoveServer: (String) -> Unit
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf<ServerConfig?>(null) }
+    var removing by remember { mutableStateOf<ServerConfig?>(null) }
+    val connectedIds = serverConnections.map { it.serverId }.toSet()
+    val offline = savedServers.filterNot { it.id in connectedIds }
+    val count = serverConnections.size + offline.size
+    val online = serverConnections.count { it.isOnline }
 
-    Scaffold(
-        containerColor = Color.Transparent
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-        ) {
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "服务器管理",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-
-                    Text(
-                        text = "已连接 ${serverConnections.count { it.isOnline }} / ${serverConnections.size} 台服务器",
-                        fontSize = 13.sp,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
+    LazyColumn(
+        Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("服务器", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text("已连接 $online / $count 台", color = TextSecondary, fontSize = 13.sp)
                 }
-
-                Button(
-                    onClick = { showAddDialog = true },
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.Add,
-                        contentDescription = "添加服务器",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                Button(onClick = { edit = ServerConfig() }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(Icons.Rounded.Add, "添加服务器", Modifier.size(20.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text("添加")
                 }
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (serverConnections.isEmpty() && savedServers.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            Icons.Filled.Storage,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = TextSecondary.copy(alpha = 0.4f)
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "还没有服务器",
-                            fontSize = 16.sp,
-                            color = TextSecondary
-                        )
-                        Text(
-                            text = "点击 + 添加服务器",
-                            fontSize = 13.sp,
-                            color = TextSecondary.copy(alpha = 0.7f)
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(serverConnections) { conn ->
-                        ServerConnectionCard(
-                            connection = conn,
-                            isActive = conn.serverId == activeServerId,
-                            onSwitch = { onSwitchActive(conn.serverId) },
-                            onDisconnect = { onDisconnect(conn.serverId) }
-                        )
-                    }
-
-                    val unconnected = savedServers.filter { config ->
-                        serverConnections.none { it.serverId == config.id || it.serverHost == config.host }
-                    }
-                    items(unconnected) { config ->
-                        ServerConfigCard(
-                            config = config,
-                            onConnect = { onConnect(config) },
-                            onRemove = { onRemoveServer(config.id) }
-                        )
-                    }
-
-                    item { Spacer(modifier = Modifier.height(16.dp)) }
-                }
+        }
+        if (count == 0) item {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 44.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(Icons.Outlined.Dns, null, Modifier.size(52.dp), tint = BrandPurple)
+                Spacer(Modifier.height(14.dp))
+                Text("还没有服务器", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("添加登录地址和账号后即可选择频道", color = TextSecondary, fontSize = 14.sp)
             }
         }
-
-        if (showAddDialog) {
-            AddServerDialog(
-                onDismiss = { showAddDialog = false },
-                onAdd = { config ->
-                    onAddServer(config)
-                    showAddDialog = false
-                }
-            )
-        }
-    }
-}
-
-@Composable
-fun ServerConnectionCard(
-    connection: ServerConnection,
-    isActive: Boolean,
-    onSwitch: () -> Unit,
-    onDisconnect: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isActive) SurfaceCard.copy(alpha = 0.9f) else SurfaceCard
-        ),
-        border = if (isActive) androidx.compose.foundation.BorderStroke(1.5.dp, BrandPurple.copy(alpha = 0.5f)) else null
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onSwitch() }
-                .padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        items(serverConnections.sortedByDescending { it.serverId == activeServerId }, key = { it.serverId }) { server ->
+            val active = activeServerId == server.serverId && server.isOnline
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                    .background(if (active) SurfaceElevated else SurfaceCard)
+                    .clickable(enabled = server.isOnline, role = Role.Button,
+                        onClickLabel = "设为当前对讲服务器") { onSwitchActive(server.serverId) }
+                    .padding(start = 16.dp, top = 10.dp, end = 10.dp, bottom = 16.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when (connection.connectionState) {
-                                    ConnectionState.CONNECTED -> ServerOnline
-                                    ConnectionState.CONNECTING -> ServerConnecting
-                                    ConnectionState.RECONNECTING -> ServerConnecting
-                                    ConnectionState.DISCONNECTED -> ServerOffline
-                                }
-                            )
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = connection.name,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "${connection.serverHost}:${connection.serverPort}",
-                            fontSize = 12.sp,
-                            color = TextSecondary
-                        )
+                    Column(Modifier.weight(1f)) {
+                        Text(server.name, fontWeight = FontWeight.Bold, fontSize = 17.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${server.serverHost}  ·  UDP ${server.serverPort}", color = TextSecondary,
+                            fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { onDisconnect(server.serverId) }) {
+                        Icon(Icons.Rounded.PowerSettingsNew, "断开", tint = Error)
                     }
                 }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (isActive) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = BrandPurple.copy(alpha = 0.15f)
-                        ) {
-                            Text(
-                                text = "活跃",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                fontSize = 12.sp,
-                                color = BrandPurple,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                    IconButton(onClick = onDisconnect, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            Icons.Filled.PowerSettingsNew,
-                            contentDescription = "断开",
-                            tint = Error,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            if (connection.isOnline) {
-                Spacer(modifier = Modifier.height(10.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    Modifier.padding(top = 9.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ServerInfoChip("呼号", connection.callsign.ifEmpty { "--" })
-                    ServerInfoChip("频道", if (connection.currentRoomId > 0) connection.currentGroupName.ifEmpty { "${connection.currentRoomId}" } else "--")
-                    ServerInfoChip("在线", "${connection.onlineCount}")
+                    val tint = if (server.isOnline) Connected else Connecting
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(tint))
+                    Spacer(Modifier.width(7.dp))
+                    Text(if (active) "当前对讲" else server.statusText,
+                        color = tint, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    if (server.isOnline) {
+                        Text("   ${server.callsign}  ·  ${server.onlineCount} 在线",
+                            Modifier.weight(1f), color = TextSecondary, fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (server.isOnline) {
+                    HorizontalDivider(Modifier.padding(top = 12.dp, end = 6.dp, bottom = 8.dp), color = Divider)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Groups, null, tint = BrandPurple)
+                        Text(channelName(server), Modifier.weight(1f).padding(start = 8.dp),
+                            fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Rounded.ChevronRight, null, tint = BrandPurple)
+                    }
                 }
             }
         }
-    }
-}
-
-@Composable
-fun ServerConfigCard(
-    config: ServerConfig,
-    onConnect: () -> Unit,
-    onRemove: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceCard.copy(alpha = 0.6f))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(ServerOffline)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = config.name.ifEmpty { config.host },
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextSecondary
-                    )
-                    Text(
-                        text = "${config.host}:${config.port}",
-                        fontSize = 12.sp,
-                        color = TextSecondary.copy(alpha = 0.7f)
-                    )
+        if (offline.isNotEmpty()) item {
+            Text("已保存", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+        }
+        items(offline, key = { it.id }) { config ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SurfaceCard)
+                    .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "更新登录账号") {
+                    edit = config
+                }.heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
+                    Text(config.displayName, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("${config.host}  ·  UDP ${config.port}", fontSize = 12.sp,
+                        color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = onConnect, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Filled.CloudDone,
-                        contentDescription = "连接",
-                        tint = Connected,
-                        modifier = Modifier.size(20.dp)
-                    )
+                TextButton(onClick = { if (config.hasCredentials) onConnect(config) else edit = config }) {
+                    Text(if (config.hasCredentials) "连接" else stringResource(R.string.login))
                 }
-                IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Filled.Delete,
-                        contentDescription = "删除",
-                        tint = Error.copy(alpha = 0.6f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                IconButton(onClick = { removing = config }) { Icon(Icons.Outlined.Delete, "删除", tint = Error) }
             }
         }
     }
-}
-
-@Composable
-fun ServerInfoChip(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = label, fontSize = 11.sp, color = TextSecondary)
-        Text(text = value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+    removing?.let { target ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("删除服务器？") },
+            text = { Text("将从本机移除「${target.displayName}」和保存的登录信息。") },
+            confirmButton = {
+                TextButton(onClick = { onRemoveServer(target.id); removing = null }) { Text("删除", color = Error) }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+    edit?.let { seed ->
+        ServerEditor(seed, savedServers, onDismiss = { edit = null }) {
+            edit = null
+            onAddServer(it)
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddServerDialog(
-    onDismiss: () -> Unit,
-    onAdd: (ServerConfig) -> Unit
+private fun ServerEditor(
+    seed: ServerConfig, saved: List<ServerConfig>,
+    onDismiss: () -> Unit, onSubmit: (ServerConfig) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var host by remember { mutableStateOf("js.nrlptt.com") }
-    var port by remember { mutableStateOf("60050") }
-    var username by remember { mutableStateOf("") }
+    val creating = seed.id.isEmpty()
+    var label by remember { mutableStateOf(seed.name) }
+    var host by remember { mutableStateOf(seed.host) }
+    var portText by remember { mutableStateOf(seed.port.toString()) }
+    var username by remember { mutableStateOf(seed.username) }
     var password by remember { mutableStateOf("") }
-    // 明文 http 二次确认：null=不显示，非 null=待确认的地址
-    var pendingPlainHttp by remember { mutableStateOf<String?>(null) }
+    var confirm by remember { mutableStateOf<ServerConfig?>(null) }
+    val address = serverAddress(host)
+    val port = serverPort(portText)
+    val duplicate = creating && saved.any { it.id == "$address:$port" }
+    val valid = address != null && port != null && username.isNotBlank() && password.isNotEmpty() && !duplicate
 
-    AlertDialog(
+    fun submit() {
+        if (!valid) return
+        val config = ServerConfig(
+            id = if (creating) "$address:$port" else seed.id,
+            name = label.trim().ifBlank { address }, host = address, port = port,
+            username = username.trim(), password = password, autoConnect = true
+        )
+        if (address.startsWith("http://", ignoreCase = true)) confirm = config else onSubmit(config)
+    }
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("添加服务器", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("名称") },
-                    placeholder = { Text("我的服务器") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = host,
-                    onValueChange = { host = it },
-                    label = { Text("服务器地址") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = port,
-                    onValueChange = { port = it.filter { c -> c.isDigit() } },
-                    label = { Text("端口") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("用户名") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("密码") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Background
+    ) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (creating) "添加服务器" else "更新登录账号",
+                    Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, stringResource(R.string.cancel)) }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    // 明文 http 会让密码/登录 token 明文过网，必须用户确认才放行；
-                    // 裸域名一律走 https（ApiClient.normalizeUrl 的既定行为）
-                    if (host.trim().startsWith("http://", ignoreCase = true)) {
-                        pendingPlainHttp = host.trim()
-                    } else {
-                        onAdd(
-                            ServerConfig(
-                                id = "${host}:${port}",
-                                name = name.ifEmpty { host },
-                                host = host,
-                                port = port.toIntOrNull() ?: 60050,
-                                username = username,
-                                password = password
-                            )
-                        )
-                    }
-                },
-                enabled = host.isNotEmpty() && username.isNotEmpty() && password.isNotEmpty()
-            ) {
-                Text("添加")
+            AccountField(label, { label = it }, "名称（选填）", Icons.AutoMirrored.Outlined.Label)
+            AccountField(host, { host = it }, stringResource(R.string.server_address), Icons.Outlined.Storage,
+                KeyboardType.Uri, enabled = creating, invalid = address == null)
+            AccountField(portText, { portText = it.filter(Char::isDigit).take(5) }, stringResource(R.string.server_port),
+                Icons.Outlined.Numbers, KeyboardType.Number, enabled = creating, invalid = port == null)
+            val hint = when {
+                address == null -> "请填写有效的服务器地址"
+                port == null -> "端口范围为 1 至 65535"
+                duplicate -> "此服务器已保存，请从服务器列表连接"
+                else -> ""
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
+            if (hint.isNotEmpty()) Text(hint, color = Error, fontSize = 13.sp)
+            AccountField(username, { username = it }, stringResource(R.string.username), Icons.Outlined.Person)
+            AccountField(password, { password = it }, stringResource(R.string.password), Icons.Outlined.Lock,
+                KeyboardType.Password, onDone = ::submit)
+            Button(onClick = ::submit, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = valid) {
+                Text(if (creating) "添加并连接" else "保存并连接", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
         }
-    )
-
-    pendingPlainHttp?.let { plainHost ->
-        AlertDialog(
-            onDismissRequest = { pendingPlainHttp = null },
-            title = { Text("使用不加密连接？", fontWeight = FontWeight.Bold) },
-            text = {
-                Text("地址 \"$plainHost\" 使用 http:// 明文连接：登录密码和通信 token 将不经加密直接在网络上传输，可能被截获。仅建议在内网或自建服务器时使用。")
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onAdd(
-                        ServerConfig(
-                            id = "${plainHost}:${port}",
-                            name = name.ifEmpty { plainHost },
-                            host = plainHost,
-                            port = port.toIntOrNull() ?: 60050,
-                            username = username,
-                            password = password
-                        )
-                    )
-                    pendingPlainHttp = null
-                }) {
-                    Text("仍要使用 http")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingPlainHttp = null }) {
-                    Text("改用 https（去掉 http:// 前缀）")
-                }
-            }
-        )
+    }
+    confirm?.let { target ->
+        HttpConfirmation(target.host, onDismiss = { confirm = null }) {
+            confirm = null
+            onSubmit(target)
+        }
     }
 }
